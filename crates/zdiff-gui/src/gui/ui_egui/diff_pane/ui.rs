@@ -282,8 +282,9 @@ impl FileDiffPane {
                         None => {}
                     }
                 });
+                pin_input.forget_on_path_change([&ctx.file_source_path, &ctx.file_target_path]);
                 toolbar_group(ui, |ui| {
-                    pins_ui(ui, pin_input, ctx.pins, ctx.pins_request, ctx.diff_ctx);
+                    pins_ui(ui, pin_input, ctx.pins, ctx.pins_stale, ctx.dialog_open, ctx.pins_request, ctx.diff_ctx);
                 });
                 toolbar_end(ui, |ui| {
                     if side_viewers.is_none() {
@@ -447,7 +448,6 @@ impl FileDiffPane {
                             }
                             let button_padding = ui.spacing().button_padding.x;
                             let center = CenterLayout {
-                                toggles: ctx.diff_ctx.is_some_and(|d| !d.row_blocks.is_empty()),
                                 reverts: ctx.revert_buttons,
                                 ..center_layout(
                                     center_layout_cache,
@@ -795,6 +795,7 @@ impl FileDiffPane {
                                         }
                                     };
                                     let shown_pins = ctx.diff_ctx.map_or(&[][..], shown_pins);
+                                    let pending = text_diff.and_then(|_| pending_pin(pin_input));
                                     let symbol_colors = [
                                         role_color(&egui_ctx, SharedRole::DeleteText),
                                         role_color(&egui_ctx, SharedRole::InsertText),
@@ -804,10 +805,16 @@ impl FileDiffPane {
                                         .diff_ctx
                                         .filter(|_| ctx.phase_overlay && !strings)
                                         .and_then(|d| d.phase_trace.as_deref());
-                                    let hidden_rows_at = |row: usize| {
+                                    let block_at = |row: usize| {
                                         ctx.diff_ctx
                                             .and_then(|d| block_with_buttons_at(&d.row_blocks, row))
-                                            .map(|block| block.hidden)
+                                    };
+                                    let shown_rows = diff_rows.map_or(0, |rows| rows.len());
+                                    let table_x = area.x_range();
+                                    let links_column = if unified.is_some() || has_file[shown[0]] {
+                                        SplitColumn::Left
+                                    } else {
+                                        SplitColumn::Right
                                     };
                                     let block_header_scopes = scope_diff
                                         .filter(|_| ctx.scope_block_headers)
@@ -819,6 +826,7 @@ impl FileDiffPane {
                                             (d, scopes)
                                         });
                                     let cell = |row_index: usize, column: SplitColumn, ui: &mut egui::Ui| {
+                                            let links = column == links_column;
                                             let column = if unified.is_some() { column } else { data_column(column) };
                                             if let Some(hex_view) = &ctx.hex_view {
                                                 hex::cell(ui, hex_view, row_index, column);
@@ -844,6 +852,16 @@ impl FileDiffPane {
                                                         }
                                                     }
                                                     let width = ui.max_rect().width();
+                                                    let block = block_at(u.row)
+                                                        .filter(|_| matches!(u.kind, UnifiedKind::Context | UnifiedKind::Collapsed));
+                                                    let expanded_block = block.filter(|block| block.expanded());
+                                                    let band = block.filter(|block| !block.expanded()).map(|block| BlockBand {
+                                                        block,
+                                                        shown_rows,
+                                                        links: true,
+                                                        hovered: row_hovered(ui, table_x),
+                                                        request: &mut *ctx.block_toggle_request,
+                                                    });
                                                     let hit = Self::render_row(
                                                         ui,
                                                         RowCtx {
@@ -859,7 +877,7 @@ impl FileDiffPane {
                                                             accent_line_num: accent,
                                                             find,
                                                             selectable: true,
-                                                            hidden_rows: hidden_rows_at(u.row),
+                                                            band,
                                                             code_language: ctx.code_language[u.side as usize],
                                                             trace: None,
                                                         },
@@ -879,47 +897,39 @@ impl FileDiffPane {
                                                         },
                                                         row_marks(u.side, content),
                                                     );
-                                                    if let (Some(hit), Some(diff_ctx), Some(at)) =
-                                                        (hit, text_diff, MenuLine::of(u.side, content, u.row))
+                                                    let menu_at = text_diff.zip(MenuLine::of(u.side, content, u.row));
+                                                    if let Some(hit) = hit
+                                                        && (menu_at.is_some() || expanded_block.is_some())
                                                     {
                                                         hit.context_menu(|ui| {
-                                                            line_menu(ui, at, LineMenuCtx {
-                                                                diff_ctx,
-                                                                pins: ctx.pins,
-                                                                pin_input: &mut *pin_input,
-                                                                pins_request: &mut *ctx.pins_request,
-                                                                revert_request: &mut *ctx.revert_request,
-                                                                temp_root: &temp_root,
-                                                            })
+                                                            if let Some(block) = expanded_block {
+                                                                block_menu(ui, block, shown_rows, &mut *ctx.block_toggle_request);
+                                                            }
+                                                            if let Some((diff_ctx, at)) = menu_at {
+                                                                if expanded_block.is_some() {
+                                                                    ui.separator();
+                                                                }
+                                                                line_menu(ui, at, LineMenuCtx {
+                                                                    diff_ctx,
+                                                                    pins: ctx.pins,
+                                                                    pin_input: &mut *pin_input,
+                                                                    pins_request: &mut *ctx.pins_request,
+                                                                    revert_request: &mut *ctx.revert_request,
+                                                                    temp_root: &temp_root,
+                                                                })
+                                                            }
                                                         });
                                                     }
-                                                    if is_pinned(shown_pins, u.side, content) {
+                                                    if let Some(mark) = pin_mark(shown_pins, pending, u.side, content) {
                                                         let cell_ui = ui.new_child(
                                                             UiBuilder::new().max_rect(unscrolled_cell(ui)),
                                                         );
-                                                        paint_pin_marker(&cell_ui);
+                                                        paint_pin_marker(&cell_ui, mark);
                                                     }
-                                                    let block = ctx
-                                                        .diff_ctx
-                                                        .and_then(|d| block_with_buttons_at(&d.row_blocks, u.row));
-                                                    if let Some(block) = block
-                                                        && matches!(u.kind, UnifiedKind::Context | UnifiedKind::Collapsed)
+                                                    if let Some(block) = expanded_block
+                                                        && row_hovered(ui, table_x)
                                                     {
-                                                        let cell = unscrolled_cell(ui);
-                                                        let strip = egui::Rect::from_min_size(
-                                                            egui::pos2(cell.right() - center.width(), cell.top()),
-                                                            egui::vec2(center.width(), cell.height()),
-                                                        );
-                                                        let slots =
-                                                            center.block_slots(strip, ui.spacing().interact_size.y);
-                                                        let mut buttons = ui.new_child(UiBuilder::new().max_rect(cell));
-                                                        block_toggle_buttons(
-                                                            &mut buttons,
-                                                            block,
-                                                            rows.len(),
-                                                            slots,
-                                                            &mut *ctx.block_toggle_request,
-                                                        );
+                                                        collapse_chevron(ui, block, &mut *ctx.block_toggle_request);
                                                     }
                                                 }
                                                 return;
@@ -963,6 +973,15 @@ impl FileDiffPane {
                                                         (false, _) => Gutter::Single { number_width },
                                                     };
                                                     let row_rect = egui::Rect::from_min_max(ui.cursor().min, ui.max_rect().max);
+                                                    let block = block_at(row_index);
+                                                    let expanded_block = block.filter(|block| block.expanded());
+                                                    let band = block.filter(|block| !block.expanded()).map(|block| BlockBand {
+                                                        block,
+                                                        shown_rows,
+                                                        links,
+                                                        hovered: row_hovered(ui, table_x),
+                                                        request: &mut *ctx.block_toggle_request,
+                                                    });
                                                         let hit = Self::render_row(
                                                             ui,
                                                             RowCtx {
@@ -988,7 +1007,7 @@ impl FileDiffPane {
                                                                     content,
                                                                 ),
                                                                 selectable: active_side == side,
-                                                                hidden_rows: hidden_rows_at(row_index),
+                                                                band,
                                                                 code_language: ctx.code_language[side as usize],
                                                                 trace: overlay,
                                                             },
@@ -1003,7 +1022,7 @@ impl FileDiffPane {
                                                         && !block.expanded()
                                                     {
                                                         let chain = block_scopes(scopes, &d.diff_rows, &d.precomputed_diffs, block.rows.end, side_index);
-                                                        let label_right = collapsed_label_right(ui, row_rect.left(), gutter, Some(block.hidden));
+                                                        let label_right = collapsed_label_right(ui, row_rect.left(), gutter, block, links.then_some(shown_rows));
                                                         let crumbs = row_rect.with_min_x(label_right + 2.0 * ui.spacing().item_spacing.x);
                                                         let id = scope_bar_id.with(("block", side_index, block.key));
                                                         let clicked = show_crumbs(ui, ui.painter(), id, crumbs, &chain, &file.contents, &mono_font);
@@ -1011,37 +1030,52 @@ impl FileDiffPane {
                                                             request_jump(ui, scope_bar_id, d, side_index, line, &mut *ctx.reveal_line_request);
                                                         }
                                                     }
-                                                    if let (Some(hit), Some(diff_ctx), Some(at)) =
-                                                        (hit, text_diff, MenuLine::of(side, content, row_index))
+                                                    let menu_at = text_diff.zip(MenuLine::of(side, content, row_index));
+                                                    if let Some(hit) = hit
+                                                        && (menu_at.is_some() || expanded_block.is_some())
                                                     {
                                                         hit.context_menu(|ui| {
-                                                            line_menu(ui, at, LineMenuCtx {
-                                                                diff_ctx,
-                                                                pins: ctx.pins,
-                                                                pin_input: &mut *pin_input,
-                                                                pins_request: &mut *ctx.pins_request,
-                                                                revert_request: &mut *ctx.revert_request,
-                                                                temp_root: &temp_root,
-                                                            })
+                                                            if let Some(block) = expanded_block {
+                                                                block_menu(ui, block, shown_rows, &mut *ctx.block_toggle_request);
+                                                            }
+                                                            if let Some((diff_ctx, at)) = menu_at {
+                                                                if expanded_block.is_some() {
+                                                                    ui.separator();
+                                                                }
+                                                                line_menu(ui, at, LineMenuCtx {
+                                                                    diff_ctx,
+                                                                    pins: ctx.pins,
+                                                                    pin_input: &mut *pin_input,
+                                                                    pins_request: &mut *ctx.pins_request,
+                                                                    revert_request: &mut *ctx.revert_request,
+                                                                    temp_root: &temp_root,
+                                                                })
+                                                            }
                                                         });
                                                     }
-                                                    let pinned = is_pinned(shown_pins, side, content);
-                                                    if pinned || overlay.is_some() {
+                                                    let pin = pin_mark(shown_pins, pending, side, content);
+                                                    if pin.is_some() || overlay.is_some() {
                                                         let cell_ui = ui.new_child(
                                                             UiBuilder::new().max_rect(unscrolled_cell(ui)),
                                                         );
-                                                        if pinned {
-                                                            paint_pin_marker(&cell_ui);
+                                                        if let Some(mark) = pin {
+                                                            paint_pin_marker(&cell_ui, mark);
                                                         }
                                                         if let Some(trace) = overlay {
                                                             paint_trace_gutter(&cell_ui, trace, side, content, gutter.width());
                                                         }
                                                     }
+                                                    if links
+                                                        && let Some(block) = expanded_block
+                                                        && row_hovered(ui, table_x)
+                                                    {
+                                                        collapse_chevron(ui, block, &mut *ctx.block_toggle_request);
+                                                    }
                                                 }
 
                                                 SplitColumn::Center => {
                                                     ui.style_mut().wrap_mode = None;
-                                                    let [_, _, left_slot, symbol_slot, right_slot] =
+                                                    let [left_slot, symbol_slot, right_slot] =
                                                         center.slots(ui.max_rect(), ui.spacing().interact_size.y);
                                                     let diff_ctx = ctx.diff_ctx;
                                                     let hunk = diff_ctx.filter(|_| center.reverts && !strings).and_then(|d| {
@@ -1062,11 +1096,12 @@ impl FileDiffPane {
                                                             *ctx.revert_request = Some(RevertRequest { hunk, target });
                                                         }
                                                     };
-                                                    if let Some(d) = diff_ctx
-                                                        && let Some(block) = block_with_buttons_at(&d.row_blocks, row_index)
-                                                    {
-                                                        let slots = center.block_slots(ui.max_rect(), ui.spacing().interact_size.y);
-                                                        block_toggle_buttons(ui, block, d.diff_rows.len(), slots, &mut *ctx.block_toggle_request);
+                                                    if let Some(block) = block_at(row_index).filter(|block| !block.expanded()) {
+                                                        if row_hovered(ui, table_x) {
+                                                            paint_band_hover(ui, ui.max_rect());
+                                                        }
+                                                        let id = egui::Id::new(("block_band", block.key, "center"));
+                                                        band_hit(ui, id, block, shown_rows, &mut *ctx.block_toggle_request);
                                                     }
                                                     let [left_target, right_target] =
                                                         shown.map(|side| [RevertTarget::Left, RevertTarget::Right][side]);
@@ -1290,7 +1325,7 @@ impl FileDiffPane {
                                             accent_line_num: lit,
                                             find,
                                             selectable: true,
-                                            hidden_rows: None,
+                                            band: None,
                                             code_language,
                                             trace: None,
                                         },

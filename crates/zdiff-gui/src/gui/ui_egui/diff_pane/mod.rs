@@ -1,3 +1,4 @@
+mod band;
 mod center;
 mod collapsed;
 mod copy;
@@ -16,6 +17,7 @@ mod trace;
 mod ui;
 mod unified;
 
+use band::*;
 use center::*;
 use collapsed::*;
 use copy::*;
@@ -178,6 +180,8 @@ pub struct FileDiffPaneCtx<'a> {
     pub set_file_2_root_request: &'a mut Option<UniversalPath>,
     pub open_file_request: &'a mut Option<ActiveSide>,
     pub pins: &'a [Pin],
+    pub pins_stale: bool,
+    pub dialog_open: bool,
     /// The whole pin list after an add, remove or clear.
     pub pins_request: &'a mut Option<Vec<Pin>>,
     pub revert_request: &'a mut Option<RevertRequest>,

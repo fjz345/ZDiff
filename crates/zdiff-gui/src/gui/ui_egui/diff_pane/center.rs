@@ -1,62 +1,5 @@
 use super::*;
 
-pub(super) fn block_toggle_buttons(
-    ui: &mut egui::Ui,
-    block: &RowBlock,
-    shown_rows: usize,
-    slots: [egui::Rect; 4],
-    request: &mut Option<(usize, BlockToggle)>,
-) {
-    for (slot, toggle) in slots.into_iter().zip(block_buttons(block, shown_rows)) {
-        let Some(toggle) = toggle else {
-            continue;
-        };
-        let (label, hover) = match toggle {
-            BlockToggle::Expand => (
-                "+",
-                format!("Expand all {}", hidden_lines_label(block.hidden)),
-            ),
-            BlockToggle::ExpandDown => (
-                "⏷",
-                format!("Expand down: show the next {EXPAND_STEP} hidden lines"),
-            ),
-            BlockToggle::ExpandUp => (
-                "⏶",
-                format!("Expand up: show the last {EXPAND_STEP} hidden lines"),
-            ),
-            BlockToggle::ExpandToScope => (
-                "{",
-                "Expand up to the line opening the scope of the change below".to_owned(),
-            ),
-            BlockToggle::Collapse => ("-", "Collapse these rows again".to_owned()),
-        };
-        if ui
-            .put(slot, egui::Button::new(label))
-            .on_hover_text(hover)
-            .clicked()
-        {
-            *request = Some((block.key, toggle));
-        }
-    }
-}
-
-/// The action of each of `CenterLayout::block_slots`.
-fn block_buttons(block: &RowBlock, shown_rows: usize) -> [Option<BlockToggle>; 4] {
-    let [down, up] = block.steps(shown_rows);
-    // Once rows are revealed, expanding to scope is done or adds nothing.
-    let fully_collapsed = !block.expanded() && block.rows.len() == 1;
-    [
-        (!block.expanded()).then_some(BlockToggle::Expand),
-        Some(if fully_collapsed {
-            BlockToggle::ExpandToScope
-        } else {
-            BlockToggle::Collapse
-        }),
-        down.then_some(BlockToggle::ExpandDown),
-        up.then_some(BlockToggle::ExpandUp),
-    ]
-}
-
 pub(super) fn hidden_lines_label(hidden_rows: usize) -> String {
     match hidden_rows {
         1 => "1 hidden line".to_owned(),
@@ -68,7 +11,6 @@ pub(super) fn hidden_lines_label(hidden_rows: usize) -> String {
 pub(super) struct CenterLayout {
     pub(super) button: f32,
     pub(super) symbol: f32,
-    pub(super) toggles: bool,
     pub(super) reverts: bool,
 }
 
@@ -76,43 +18,25 @@ impl CenterLayout {
     pub(super) fn measure(mut glyph_width: impl FnMut(char) -> f32, button_padding: f32) -> Self {
         let mut widest = |chars: &[char]| chars.iter().map(|&c| glyph_width(c)).fold(0.0, f32::max);
         Self {
-            button: widest(&['+', '{', '-', '<', '>', '⏷', '⏶']) + 2.0 * button_padding,
+            button: widest(&['<', '>']) + 2.0 * button_padding,
             symbol: widest(&['≠', '-', '+']),
-            toggles: true,
             reverts: true,
         }
     }
 
     pub(super) fn width(self) -> f32 {
-        let buttons = f32::from(2 * (u8::from(self.toggles) + u8::from(self.reverts)));
-        let row = buttons * self.button + self.symbol + buttons * CENTER_GAP;
-        if self.toggles {
-            row.max(4.0 * self.button + 3.0 * CENTER_GAP)
-        } else {
-            row
-        }
+        let buttons = f32::from(2 * u8::from(self.reverts));
+        buttons * self.button + self.symbol + buttons * CENTER_GAP
     }
 
-    /// Expand all, scope or collapse, expand down, expand up: a block's button row holds no
-    /// revert button or symbol, so its buttons take the column from the left.
-    pub(super) fn block_slots(self, cell: egui::Rect, height: f32) -> [egui::Rect; 4] {
-        let half = height.min(cell.height()) / 2.0;
-        let y = egui::Rangef::new(cell.center().y - half, cell.center().y + half);
-        [0.0, 1.0, 2.0, 3.0].map(|slot| {
-            let left = cell.left() + slot * (self.button + CENTER_GAP);
-            egui::Rect::from_x_y_ranges(left..=left + self.button, y)
-        })
-    }
-
-    /// Expand, scope or collapse, revert-left, symbol, revert-right; at most `height` tall,
-    /// centered in `cell`. Absent toggles or reverts are empty and take no room.
-    pub(super) fn slots(self, cell: egui::Rect, height: f32) -> [egui::Rect; 5] {
+    /// Revert-left, symbol, revert-right; at most `height` tall, centered in `cell`. Absent
+    /// reverts are empty and take no room.
+    pub(super) fn slots(self, cell: egui::Rect, height: f32) -> [egui::Rect; 3] {
         let half = height.min(cell.height()) / 2.0;
         let y = egui::Rangef::new(cell.center().y - half, cell.center().y + half);
         let mut left = cell.left();
-        let toggle = if self.toggles { self.button } else { 0.0 };
         let revert = if self.reverts { self.button } else { 0.0 };
-        [toggle, toggle, revert, self.symbol, revert].map(|width| {
+        [revert, self.symbol, revert].map(|width| {
             let slot = egui::Rect::from_x_y_ranges(left..=left + width, y);
             if width > 0.0 {
                 left += width + CENTER_GAP;
@@ -206,7 +130,6 @@ mod tests {
                     CenterLayout {
                         button: size,
                         symbol: size,
-                        toggles: true,
                         reverts: true,
                     }
                 },
@@ -223,28 +146,26 @@ mod tests {
             CenterLayout {
                 button: 15.0,
                 symbol: 9.0,
-                toggles: true,
                 reverts: true
             }
         );
-        assert_eq!(layout.width(), 4.0 * 15.0 + 9.0 + 4.0 * CENTER_GAP);
+        assert_eq!(layout.width(), 2.0 * 15.0 + 9.0 + 2.0 * CENTER_GAP);
     }
 
     #[test]
-    fn center_slots_are_toggles_revert_left_symbol_revert_right_edge_to_edge() {
+    fn center_slots_are_revert_left_symbol_revert_right_edge_to_edge() {
         let layout = CenterLayout {
             button: 15.0,
             symbol: 9.0,
-            toggles: true,
             reverts: true,
         };
         let cell =
             egui::Rect::from_min_size(egui::pos2(100.0, 40.0), egui::vec2(layout.width(), 14.0));
         let slots = layout.slots(cell, 18.0);
 
-        assert_eq!(slots.map(|s| s.width()), [15.0, 15.0, 15.0, 9.0, 15.0]);
+        assert_eq!(slots.map(|s| s.width()), [15.0, 9.0, 15.0]);
         assert_eq!(slots[0].left(), cell.left());
-        assert_eq!(slots[4].right(), cell.right());
+        assert_eq!(slots[2].right(), cell.right());
         for pair in slots.windows(2) {
             assert_eq!(pair[1].left() - pair[0].right(), CENTER_GAP);
         }
@@ -254,133 +175,19 @@ mod tests {
     }
 
     #[test]
-    fn center_without_block_toggles_has_only_revert_buttons_and_symbol() {
-        let layout = CenterLayout {
-            button: 15.0,
-            symbol: 9.0,
-            toggles: false,
-            reverts: true,
-        };
-        assert_eq!(layout.width(), 2.0 * 15.0 + 9.0 + 2.0 * CENTER_GAP);
-
-        let cell =
-            egui::Rect::from_min_size(egui::pos2(100.0, 40.0), egui::vec2(layout.width(), 14.0));
-        let [expand, toggle, left, symbol, right] = layout.slots(cell, 18.0);
-
-        assert_eq!(expand.width(), 0.0);
-        assert_eq!(toggle.width(), 0.0);
-        assert_eq!(left.left(), cell.left());
-        assert_eq!(right.right(), cell.right());
-        assert_eq!(symbol.left() - left.right(), CENTER_GAP);
-        assert_eq!(right.left() - symbol.right(), CENTER_GAP);
-    }
-
-    #[test]
-    fn center_without_revert_buttons_has_only_block_toggles_and_symbol() {
-        let layout = CenterLayout {
-            button: 15.0,
-            symbol: 9.0,
-            toggles: true,
-            reverts: false,
-        };
-        assert_eq!(layout.width(), 4.0 * 15.0 + 3.0 * CENTER_GAP);
-
-        let cell =
-            egui::Rect::from_min_size(egui::pos2(100.0, 40.0), egui::vec2(layout.width(), 14.0));
-        let [expand, toggle, left, symbol, right] = layout.slots(cell, 18.0);
-
-        assert_eq!(left.width(), 0.0);
-        assert_eq!(right.width(), 0.0);
-        assert_eq!(expand.left(), cell.left());
-        assert_eq!(toggle.left() - expand.right(), CENTER_GAP);
-        assert_eq!(symbol.left() - toggle.right(), CENTER_GAP);
-        assert!(symbol.right() <= cell.right());
-    }
-
-    #[test]
-    fn a_block_offers_stepwise_expansion_only_while_more_than_a_step_is_hidden() {
-        use crate::diff_ctx::{BlockToggle::*, EXPAND_STEP, RowBlock};
-
-        let block = |rows, top, hidden| RowBlock {
-            key: 4,
-            rows,
-            top,
-            hidden,
-        };
-        let buttons = |block: RowBlock| super::block_buttons(&block, 100);
-
-        assert_eq!(
-            buttons(block(4..5, 0, EXPAND_STEP + 1)),
-            [
-                Some(Expand),
-                Some(ExpandToScope),
-                Some(ExpandDown),
-                Some(ExpandUp)
-            ]
-        );
-        assert_eq!(
-            buttons(block(4..25, 20, EXPAND_STEP + 1)),
-            [
-                Some(Expand),
-                Some(Collapse),
-                Some(ExpandDown),
-                Some(ExpandUp)
-            ]
-        );
-        assert_eq!(
-            buttons(block(4..5, 0, EXPAND_STEP)),
-            [Some(Expand), Some(ExpandToScope), None, None]
-        );
-        assert_eq!(
-            buttons(block(4..25, 20, EXPAND_STEP)),
-            [Some(Expand), Some(Collapse), None, None]
-        );
-        assert_eq!(
-            buttons(block(4..44, 0, 0)),
-            [None, Some(Collapse), None, None]
-        );
-    }
-
-    #[test]
-    fn the_four_block_buttons_fit_the_center_column_with_or_without_revert_buttons() {
-        for reverts in [true, false] {
-            let layout = CenterLayout {
-                button: 15.0,
-                symbol: 9.0,
-                toggles: true,
-                reverts,
-            };
-            let cell = egui::Rect::from_min_size(
-                egui::pos2(100.0, 40.0),
-                egui::vec2(layout.width(), 14.0),
-            );
-            let slots = layout.block_slots(cell, 18.0);
-
-            assert_eq!(slots.map(|s| s.width()), [15.0; 4]);
-            assert_eq!(slots[0].left(), cell.left());
-            assert!(slots[3].right() <= cell.right());
-            for pair in slots.windows(2) {
-                assert_eq!(pair[1].left() - pair[0].right(), CENTER_GAP);
-            }
-            assert_eq!(slots[..2], layout.slots(cell, 18.0)[..2]);
-        }
-    }
-
-    #[test]
     fn center_without_any_buttons_is_just_the_symbol() {
         let layout = CenterLayout {
             button: 15.0,
             symbol: 9.0,
-            toggles: false,
             reverts: false,
         };
         assert_eq!(layout.width(), 9.0);
 
         let cell =
             egui::Rect::from_min_size(egui::pos2(100.0, 40.0), egui::vec2(layout.width(), 14.0));
-        let [expand, toggle, left, symbol, right] = layout.slots(cell, 18.0);
+        let [left, symbol, right] = layout.slots(cell, 18.0);
 
-        for button in [expand, toggle, left, right] {
+        for button in [left, right] {
             assert_eq!(button.width(), 0.0);
         }
         assert_eq!(symbol.x_range(), cell.x_range());
@@ -391,7 +198,6 @@ mod tests {
         let layout = CenterLayout {
             button: 15.0,
             symbol: 9.0,
-            toggles: true,
             reverts: true,
         };
         let cell =
