@@ -23,7 +23,7 @@ use crate::folder::{
     status_line::ToolMessage,
     tree_compare::TreeCompare,
     tree_cursor::TreeCursor,
-    tree_filter::{DiffFilter, StateFilter},
+    tree_filter::{DiffFilter, StateClass, StateSet},
     tree_find::TreeFindView,
     tree_map::{MapCtx, TreeMap},
     tree_sort::TreeSort,
@@ -41,6 +41,7 @@ pub struct PathDiffPaneCtx<'a, 'b> {
     pub tree_sort: &'a mut TreeSort,
     pub diff_filter: &'a mut DiffFilter,
     pub likeness_bar: &'a mut bool,
+    pub details: &'a mut bool,
     pub tolerance: &'a mut Tolerance,
     pub tree_compare: &'a TreeCompare,
     pub find: &'a mut TreeFindView<'b>,
@@ -119,7 +120,7 @@ impl PathDiffPane {
         }
     }
 
-    pub fn toolbar_ui(&mut self, ui: &mut egui::Ui, ctx: &mut PathDiffPaneCtx) {
+    pub fn toolbar_ui(&mut self, ui: &mut egui::Ui, ctx: &mut PathDiffPaneCtx, swapped: bool) {
         toolbar(ui, |ui| {
             if let Some(choice) = view_switch(ui, self.view.into()) {
                 *ctx.view_request = Some(choice);
@@ -187,12 +188,15 @@ impl PathDiffPane {
                     "Flat: list all entries by depth, then by the sorted column",
                 );
                 state_filter_button(ui, &mut ctx.diff_filter.states);
+                options_menu_button(ui, "Entry states", |ui| {
+                    draw_state_settings(ui, &mut ctx.diff_filter.states, swapped)
+                });
                 ui.add_enabled_ui(ctx.diff_filter.filters(), |ui| {
                     toggle_button(
                         ui,
                         &mut ctx.diff_filter.show_parents,
                         RichText::new("P").strong(),
-                        "Show parent folders: off lists only the matching files (needs Diff or Equal)",
+                        "Show parent folders: off lists only the matching files (needs a state filter other than All)",
                     );
                 });
                 toggle_button(
@@ -200,6 +204,12 @@ impl PathDiffPane {
                     ctx.likeness_bar,
                     RichText::new("L").strong(),
                     "Likeness: how alike the two files of each pair are, measured in the background",
+                );
+                toggle_button(
+                    ui,
+                    ctx.details,
+                    RichText::new("D").strong(),
+                    "Details: each side's size and modification time; a folder shows the total of the files shown below it",
                 );
                 toggle_button(
                     ui,
@@ -278,6 +288,7 @@ impl PathDiffPane {
             TreeMode::TwoFolder(TwoFolderTable {
                 compare: ctx.tree_compare,
                 likeness_bar: *ctx.likeness_bar,
+                details: *ctx.details,
                 tolerance: ctx.tolerance,
                 table: &mut self.table,
                 linked: h_scroll_linked,
@@ -380,22 +391,72 @@ impl FilterField {
 
 /// Only edits the filter: the app rebuilds the rows on the next update when it changed, so the
 /// table drawn below still has this frame's rows.
-fn state_filter_button(ui: &mut egui::Ui, states: &mut StateFilter) {
-    let (label, shown) = match states {
-        StateFilter::All => ("D", "all entries"),
-        StateFilter::Diff => ("D", "Diff only: entries that differ"),
-        StateFilter::Equal => ("=", "Equal only: entries that are the same or similar"),
-    };
+fn state_filter_button(ui: &mut egui::Ui, states: &mut StateSet) {
+    let label = egui::WidgetText::from(RichText::new(states.label()).strong()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    let width = label.size().x + 2.0 * ui.spacing().button_padding.x;
+    let size = egui::vec2(width.max(TOGGLE_BUTTON_SIZE.x), TOGGLE_BUTTON_SIZE.y);
     let button =
-        egui::Button::new(RichText::new(label).strong()).selected(*states != StateFilter::All);
-    let tooltip = format!("Showing {shown}. Click cycles All, Diff only, Equal only");
-    if ui
-        .add_sized(TOGGLE_BUTTON_SIZE, button)
-        .on_hover_text(tooltip)
-        .clicked()
-    {
+        egui::Button::new(egui::WidgetText::from(label)).selected(*states != StateSet::ALL);
+    let shown: Vec<&str> = StateClass::ALL
+        .into_iter()
+        .filter(|&class| states.shows(class))
+        .map(state_class_glyphs)
+        .collect();
+    let tooltip = format!(
+        "Showing {}. Click cycles All, Diff (≠ − +), =≠ (no − +), = (= ≈)",
+        shown.join(" ")
+    );
+    if ui.add_sized(size, button).on_hover_text(tooltip).clicked() {
         *states = states.next();
     }
+}
+
+fn state_class_glyphs(class: StateClass) -> &'static str {
+    match class {
+        StateClass::Equal => "= ≈",
+        StateClass::Changed => "≠",
+        StateClass::OnlyFirst => "−",
+        StateClass::OnlySecond => "+",
+    }
+}
+
+fn draw_state_settings(ui: &mut egui::Ui, states: &mut StateSet, swapped: bool) {
+    let side = |first: bool| if first != swapped { "Left" } else { "Right" };
+    for class in StateClass::ALL {
+        let (name, hover) = match class {
+            StateClass::Equal => ("Equal".to_owned(), "Same, or similar within the tolerance"),
+            StateClass::Changed => ("Changed".to_owned(), "Different, or not compared yet"),
+            StateClass::OnlyFirst => (format!("{} only", side(true)), "Missing on the other side"),
+            StateClass::OnlySecond => {
+                (format!("{} only", side(false)), "Missing on the other side")
+            }
+        };
+        let mut shown = states.shows(class);
+        let checkbox = egui::Checkbox::new(
+            &mut shown,
+            format!("{name} ({})", state_class_glyphs(class)),
+        );
+        if ui
+            .add_enabled(states.can_toggle(class), checkbox)
+            .on_hover_text(hover)
+            .changed()
+        {
+            *states = states.toggled(class);
+        }
+    }
+    ui.separator();
+    ui.horizontal(|ui| {
+        for (preset, name) in StateSet::PRESETS {
+            if ui.selectable_label(*states == preset, name).clicked() {
+                *states = preset;
+            }
+        }
+    });
 }
 
 fn draw_tolerance_settings(ui: &mut egui::Ui, tolerance: &mut Tolerance) {

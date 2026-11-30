@@ -128,7 +128,7 @@ mod tests {
 
     use super::{RowCounts, count_rows, counts_text};
     use crate::folder::fs_tree::{DiffState, FileSystemView, VisibleRowTwoFolderDiff};
-    use crate::folder::tree_filter::{DiffFilter, StateFilter, arrange_two_folder_rows};
+    use crate::folder::tree_filter::{DiffFilter, StateSet, arrange_two_folder_rows};
     use crate::folder::tree_sort::TreeSort;
     use crate::folder::tree_tolerance::{SizeDelta, Tolerance};
 
@@ -186,7 +186,7 @@ mod tests {
             }
         );
         let diff_only = DiffFilter {
-            states: StateFilter::Diff,
+            states: StateSet::DIFF,
             ..Default::default()
         };
         assert_eq!(
@@ -201,7 +201,7 @@ mod tests {
             }
         );
         let files_only = DiffFilter {
-            states: StateFilter::Diff,
+            states: StateSet::DIFF,
             show_parents: false,
         };
         assert_eq!(

@@ -18,6 +18,7 @@ mod file;
 mod folder;
 mod keybindings;
 mod language_icon;
+mod meta_text;
 mod p4;
 mod pdb_dump;
 mod phase_trace_window;

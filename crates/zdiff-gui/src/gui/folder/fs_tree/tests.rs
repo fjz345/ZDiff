@@ -1,16 +1,17 @@
 use crate::folder::fs_tree::{
-    ContentWidths, CursorRowsCache, DiffState, EXPANDER_WIDTH, FileSystemView, RowLayout, RowsId,
-    TREE_INDENT, TreeTable, VisibleRowTwoFolderDiff, aggregate_folder_state,
-    apply_blueprint_results, apply_cursor_request, cursor_keys, side_width, single_side_rows,
-    tree_hidden, two_folder_cursor_rows,
+    ContentWidths, CursorRowsCache, DiffState, EXPANDER_WIDTH, FileSystemView, FolderTotals,
+    RowLayout, RowsId, TREE_INDENT, TreeTable, VisibleRowTwoFolderDiff, aggregate_folder_state,
+    apply_blueprint_results, apply_cursor_request, cursor_keys, folder_totals, side_width,
+    single_side_rows, tree_hidden, two_folder_cursor_rows,
 };
 use crate::folder::revision_open;
 use crate::folder::status_line::ToolMessage;
 use crate::folder::tree_compare::pending_pairs;
 use crate::folder::tree_cursor::{CursorRequest, TreeCursor};
-use crate::folder::tree_filter::{DiffFilter, StateFilter, arrange_two_folder_rows};
+use crate::folder::tree_filter::{DiffFilter, StateSet, arrange_two_folder_rows};
 use crate::folder::tree_guides::tree_guides;
 use crate::folder::tree_likeness::FolderLikeness;
+use crate::folder::tree_map::MapTree;
 use crate::folder::tree_sort::{SortKey, TreeSort, sort_two_folder_rows};
 use crate::folder::tree_tolerance::{SizeDelta, Tolerance};
 use eframe::egui;
@@ -444,7 +445,7 @@ fn a_folder_of_same_and_similar_files_is_similar_and_hidden_by_diff_only() {
         ]
     );
     let diff_only = DiffFilter {
-        states: StateFilter::Diff,
+        states: StateSet::DIFF,
         show_parents: true,
     };
     let shown = arrange_two_folder_rows(rows, diff_only, TreeSort::default());
@@ -2413,7 +2414,7 @@ fn next_and_prev_diff_reach_every_differing_file_in_every_option_combination() {
     let flat_order = ["b.txt", "left_only.txt", "right_only.txt", "sub/deep/e.txt"];
     let list_order = ["b.txt", "sub/deep/e.txt", "left_only.txt", "right_only.txt"];
 
-    for states in [StateFilter::All, StateFilter::Diff] {
+    for states in [StateSet::ALL, StateSet::DIFF] {
         for show_parents in [true, false] {
             for flat in [false, true] {
                 let filter = DiffFilter {
@@ -2530,4 +2531,80 @@ fn an_offset_a_hair_short_of_a_row_anchors_that_row() {
     let offset = offset_after_rebuild(&table, &["", "c", "d", "a", "b"]);
 
     assert_eq!(offset.map(f32::round), Some(0.0));
+}
+
+fn totals_at(
+    rows: &[VisibleRowTwoFolderDiff],
+    totals: &HashMap<usize, FolderTotals>,
+    rel_path: &str,
+) -> FolderTotals {
+    let row = rows.iter().position(|row| row.rel_path == rel_path).unwrap();
+    totals[&row]
+}
+
+fn trees_with_a_left_only_folder() -> (TempDir, TempDir, FileSystemView, FileSystemView) {
+    let (left_dir, right_dir) = two_folder_trees();
+    write_files(left_dir.path(), &[("only_left/x.txt", "xyz")]);
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    (left_dir, right_dir, left, right)
+}
+
+#[test]
+fn a_folder_totals_the_files_below_it_per_side() {
+    let (_left_dir, _right_dir, left, right) = trees_with_a_left_only_folder();
+    let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
+
+    let totals = folder_totals([Some(&left), Some(&right)], &rows);
+
+    let at = |rel_path| totals_at(&rows, &totals, rel_path);
+    let totals_of = |bytes, files| FolderTotals { bytes, files };
+    assert_eq!(at(""), totals_of([28, 26], [6, 5]));
+    assert_eq!(at("sub"), totals_of([12, 12], [2, 2]));
+    assert_eq!(at("sub/deep"), totals_of([6, 6], [1, 1]));
+    assert_eq!(at("only_left"), totals_of([3, 0], [1, 0]));
+    assert_eq!(totals.len(), 4);
+}
+
+#[test]
+fn folder_totals_count_only_the_rows_the_state_filter_keeps() {
+    let (_left_dir, _right_dir, left, right) = trees_with_a_left_only_folder();
+    let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
+    let diff_only = DiffFilter {
+        states: StateSet::DIFF,
+        show_parents: true,
+    };
+    let shown = arrange_two_folder_rows(rows, diff_only, TreeSort::default());
+
+    let totals = folder_totals([Some(&left), Some(&right)], &shown);
+
+    let root = totals_at(&shown, &totals, "");
+    assert_eq!(root, FolderTotals { bytes: [10, 8], files: [3, 2] });
+    assert!(shown.iter().all(|row| row.rel_path != "sub"));
+}
+
+#[test]
+fn folder_totals_match_the_map_sizes() {
+    let (_left_dir, _right_dir, left, right) = trees_with_a_left_only_folder();
+    let views = [Some(&left), Some(&right)];
+    let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
+    let file_sizes = |row: &VisibleRowTwoFolderDiff| {
+        let ids = [row.diff_state.first(), row.diff_state.second()];
+        [0, 1].map(|side| {
+            ids[side]
+                .and_then(|id| views[side].unwrap().file_system.get_node(id))
+                .filter(|node| node.is_file())
+                .map_or(0, |node| node.size)
+        })
+    };
+
+    let map = MapTree::build(&rows, file_sizes);
+    let totals = folder_totals(views, &rows);
+
+    let mut folders = 0;
+    for node in map.nodes.iter().filter(|node| node.is_dir) {
+        let row = node.row.unwrap();
+        assert_eq!(totals[&row].bytes, node.sizes, "{}", rows[row].rel_path);
+        folders += 1;
+    }
+    assert_eq!(folders, totals.len());
 }

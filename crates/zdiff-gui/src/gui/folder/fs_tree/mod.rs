@@ -7,6 +7,7 @@ use std::{
         Arc, Weak,
         atomic::{AtomicU64, Ordering},
     },
+    time::SystemTime,
 };
 
 use eframe::egui::{self, RichText, text::LayoutJob};
@@ -52,6 +53,7 @@ use crate::folder::tree_menu::{
 };
 use crate::folder::tree_sort::{SortKey, TreeSort, sort_two_folder_rows};
 use crate::folder::tree_tolerance::{SideMeta, Tolerance, similar_tooltip};
+use crate::meta_text::{date_text, meta_line, size_delta_text, size_text};
 
 mod cells;
 mod look;

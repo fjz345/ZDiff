@@ -3,6 +3,7 @@ use super::*;
 pub struct TwoFolderTable<'a, 'b> {
     pub compare: &'a TreeCompare,
     pub likeness_bar: bool,
+    pub details: bool,
     pub tolerance: &'a Tolerance,
     pub table: &'a mut TreeTable,
     pub linked: bool,
@@ -81,6 +82,8 @@ pub fn draw_ui_folder_tree(
         (rows, rows_id)
     };
     let flat = diff_filter.is_flat(*sort);
+    let two_folder_mode = matches!(mode, TreeMode::TwoFolder(_));
+    let details = matches!(&mode, TreeMode::TwoFolder(table) if table.details);
     let tool_message_before = tool_message.clone();
 
     // Every frame rather than at each rebuild or collapse: filter, rescan, the collapse
@@ -174,6 +177,14 @@ pub fn draw_ui_folder_tree(
         flat,
     );
     let selected_row = rows_cache.selected_row(cursor);
+    if two_folder_mode {
+        rows_cache.update_folder_totals(
+            [file_system_1_view.as_ref(), file_system_2_view.as_ref()],
+            visible_rows,
+            rows_id,
+        );
+    }
+    let folder_totals = rows_cache.folder_totals().filter(|_| two_folder_mode);
 
     // Only drawn rows go to the table: it places row i at i * row height, both when
     // virtualizing and when scrolling to a row.
@@ -254,6 +265,7 @@ pub fn draw_ui_folder_tree(
                 + ui.spacing().item_spacing.y
                 + interact_height;
             let row_tint = role_color(ui.ctx(), FolderRole::RowTint);
+            let meta_column = details.then(|| MetaColumn::measure(ui));
             let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
             let row_cell = |i: usize| {
                 let entry = &visible_rows[drawn_rows[i]];
@@ -276,6 +288,11 @@ pub fn draw_ui_folder_tree(
                     diff_tool_config,
                     find_matcher,
                     match_path,
+                    meta: two_folder_mode.then(|| RowMeta {
+                        totals: folder_totals.and_then(|totals| totals.get(&drawn_rows[i]).copied()),
+                        column: meta_column,
+                        shown,
+                    }),
                 }
             };
             let mut side_cell = |i: usize, side: usize, ui: &mut egui::Ui| {
@@ -372,7 +389,8 @@ pub fn draw_ui_folder_tree(
                 rows_cache.generation(),
                 layout,
             );
-            let content_widths = shown.map(|side| side_widths[side]);
+            let meta_width = meta_column.map_or(0.0, |column| column.width());
+            let content_widths = shown.map(|side| side_widths[side] + meta_width);
             let pitch = row_height + ui.spacing().item_spacing.y;
             let generation = rows_cache.generation();
             let anchored_offset =

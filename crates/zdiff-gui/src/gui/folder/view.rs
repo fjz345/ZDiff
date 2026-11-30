@@ -105,6 +105,8 @@ pub struct FolderState {
     pub duplicates_filter: DuplicatesFilter,
     #[serde(default)]
     pub likeness_bar: bool,
+    #[serde(default)]
+    pub details: bool,
     #[serde(skip)]
     two_folder_diff_rows_tolerance: Tolerance,
     #[serde(default)]
@@ -892,9 +894,9 @@ impl FolderView {
         self.panes.polled.actions.contains(&FolderAction::Refresh)
     }
 
-    pub fn toolbar_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn toolbar_ui(&mut self, ui: &mut egui::Ui, swapped: bool) {
         let Self { state, panes } = self;
-        panes.toolbar_ui(ui, state);
+        panes.toolbar_ui(ui, state, swapped);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, swapped: bool, h_scroll_linked: bool) -> FolderOutcome {
@@ -1144,6 +1146,7 @@ impl FolderPanes {
             diff_filter: &mut app_ctx.diff_filter,
             duplicates_filter: &mut app_ctx.duplicates_filter,
             likeness_bar: &mut app_ctx.likeness_bar,
+            details: &mut app_ctx.details,
             tolerance: &mut app_ctx.tolerance,
             tree_compare: &app_ctx.tree_compare,
             find: &mut find_view,
@@ -1174,7 +1177,7 @@ impl FolderPanes {
         }
     }
 
-    fn toolbar_ui(&mut self, ui: &mut egui::Ui, app_ctx: &mut FolderState) {
+    fn toolbar_ui(&mut self, ui: &mut egui::Ui, app_ctx: &mut FolderState, swapped: bool) {
         let ctx = &ui.ctx().clone();
         let view = self.view;
         self.with_pane_ctx(ctx, app_ctx, |path_diff, duplicates, behavior| match view {
@@ -1184,7 +1187,7 @@ impl FolderPanes {
                 duplicates.toolbar_ui(ui, pane_ctx);
             }
             ViewChoice::Tree | ViewChoice::Map => {
-                path_diff.toolbar_ui(ui, &mut behavior.create_path_diff_ctx());
+                path_diff.toolbar_ui(ui, &mut behavior.create_path_diff_ctx(), swapped);
             }
         });
     }
@@ -1319,7 +1322,7 @@ mod tests {
     use crate::folder::path_diff_pane::{BLACKLIST_PRESETS, FilterField, FilterPresets, PaneView};
     use crate::folder::roots::Side;
     use crate::folder::tree_compare::PairResult;
-    use crate::folder::tree_filter::{DiffFilter, DuplicatesFilter, StateFilter};
+    use crate::folder::tree_filter::{DiffFilter, DuplicatesFilter, StateClass, StateSet};
     use crate::folder::tree_find::FolderFind;
     use crate::folder::tree_likeness::FolderLikeness;
     use crate::folder::tree_sort::{SortKey, TreeSort};
@@ -1753,7 +1756,8 @@ mod tests {
 
     #[test]
     fn the_state_filter_and_show_parents_survive_a_restart() {
-        for states in [StateFilter::Diff, StateFilter::Equal] {
+        let custom = StateSet::EQUAL.toggled(StateClass::OnlySecond);
+        for states in [StateSet::DIFF, StateSet::PAIRED, StateSet::EQUAL, custom] {
             let state = FolderState {
                 diff_filter: DiffFilter {
                     states,
@@ -1779,7 +1783,7 @@ mod tests {
         assert_eq!(
             restored.diff_filter,
             DiffFilter {
-                states: StateFilter::All,
+                states: StateSet::ALL,
                 show_parents: true,
             }
         );
@@ -1787,7 +1791,7 @@ mod tests {
 
     #[test]
     fn a_saved_diff_only_loads_as_the_diff_state_filter() {
-        for (diff_only, states) in [(true, StateFilter::Diff), (false, StateFilter::All)] {
+        for (diff_only, states) in [(true, StateSet::DIFF), (false, StateSet::ALL)] {
             let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
             json["diff_filter"] =
                 serde_json::json!({ "diff_only": diff_only, "show_parents": false });
@@ -1802,6 +1806,40 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_saved_state_filter_name_loads_as_the_matching_preset() {
+        for (name, states) in [
+            ("All", StateSet::ALL),
+            ("Diff", StateSet::DIFF),
+            ("Equal", StateSet::EQUAL),
+        ] {
+            let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+            json["diff_filter"] = serde_json::json!({ "states": name, "show_parents": false });
+
+            let restored: FolderState = serde_json::from_value(json).unwrap();
+
+            assert_eq!(
+                restored.diff_filter,
+                DiffFilter {
+                    states,
+                    show_parents: false,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_saved_state_filter_that_shows_nothing_loads_as_all() {
+        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+        json["diff_filter"]["states"] = serde_json::json!({
+            "equal": false, "changed": false, "only_first": false, "only_second": false
+        });
+
+        let restored: FolderState = serde_json::from_value(json).unwrap();
+
+        assert_eq!(restored.diff_filter.states, StateSet::ALL);
     }
 
     #[test]
@@ -1865,6 +1903,29 @@ mod tests {
         let restored: FolderState = serde_json::from_value(json).unwrap();
 
         assert!(!restored.likeness_bar);
+    }
+
+    #[test]
+    fn the_details_columns_survive_a_restart() {
+        let state = FolderState {
+            details: true,
+            ..Default::default()
+        };
+
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: FolderState = serde_json::from_str(&json).unwrap();
+
+        assert!(restored.details);
+    }
+
+    #[test]
+    fn a_state_saved_before_the_details_columns_existed_loads_them_off() {
+        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+        json.as_object_mut().unwrap().remove("details").unwrap();
+
+        let restored: FolderState = serde_json::from_value(json).unwrap();
+
+        assert!(!restored.details);
     }
 
     #[test]
@@ -2057,7 +2118,7 @@ mod tests {
         finish_compare(&mut state);
         assert_eq!(row_paths(&state), ["", "z", "z/b.txt", "a.txt"]);
 
-        state.diff_filter.states = StateFilter::Diff;
+        state.diff_filter.states = StateSet::DIFF;
         state.build_two_folder_diff_rows_if_stale();
         assert_eq!(row_paths(&state), ["", "z", "z/b.txt"]);
 
@@ -2065,19 +2126,52 @@ mod tests {
         state.build_two_folder_diff_rows_if_stale();
         assert_eq!(row_paths(&state), ["", "z/b.txt"]);
 
-        state.diff_filter.states = StateFilter::Equal;
+        state.diff_filter.states = StateSet::EQUAL;
         state.build_two_folder_diff_rows_if_stale();
         assert_eq!(row_paths(&state), ["", "a.txt"]);
 
-        state.diff_filter.states = StateFilter::All;
+        state.diff_filter.states = StateSet::ALL;
         state.build_two_folder_diff_rows_if_stale();
         assert_eq!(row_paths(&state), ["", "z", "z/b.txt", "a.txt"]);
     }
 
     #[test]
+    fn the_paired_preset_hides_one_sided_entries_but_keeps_a_folder_file_clash() {
+        let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+        for root in [left.path(), right.path()] {
+            fs::create_dir(root.join("shared")).unwrap();
+            fs::write(root.join("a.txt"), "a").unwrap();
+        }
+        fs::write(right.path().join("shared/new.txt"), "new").unwrap();
+        fs::write(left.path().join("removed.txt"), "removed").unwrap();
+        for (dir_side, file_side, name) in [
+            (left.path(), right.path(), "dir_vs_file"),
+            (right.path(), left.path(), "file_vs_dir"),
+        ] {
+            fs::create_dir(dir_side.join(name)).unwrap();
+            fs::write(dir_side.join(name).join("inner.txt"), "inner").unwrap();
+            fs::write(file_side.join(name), "file").unwrap();
+        }
+        let mut state = FolderState {
+            file_system_model_1_view: load_view(left.path()),
+            file_system_model_2_view: load_view(right.path()),
+            ..Default::default()
+        };
+        finish_compare(&mut state);
+
+        state.diff_filter.states = StateSet::PAIRED;
+        state.build_two_folder_diff_rows_if_stale();
+
+        assert_eq!(
+            row_paths(&state),
+            ["", "dir_vs_file", "a.txt", "file_vs_dir"]
+        );
+    }
+
+    #[test]
     fn the_equal_filter_on_fresh_trees_compares_the_pairs_it_hides_while_pending() {
         let (_left, _right, mut state) = b_different_trees();
-        state.diff_filter.states = StateFilter::Equal;
+        state.diff_filter.states = StateSet::EQUAL;
         state.likeness_bar = true;
 
         finish_compare(&mut state);
@@ -3107,7 +3201,7 @@ mod tests {
     #[test]
     fn the_compare_finishing_under_the_diff_filter_keeps_the_scrolled_to_folder_in_view() {
         let diff_only = DiffFilter {
-            states: StateFilter::Diff,
+            states: StateSet::DIFF,
             show_parents: true,
         };
 
@@ -3275,9 +3369,9 @@ mod tests {
         let (_left, _right, state) = nested_folder_diff(TreeSort::default());
         let mut app = idle_app(state);
 
-        let [before, click, next] = click_frame_and_next(&mut app, "D");
+        let [before, click, next] = click_frame_and_next(&mut app, "All");
 
-        assert_eq!(folder_state(&app).diff_filter.states, StateFilter::Diff);
+        assert_eq!(folder_state(&app).diff_filter.states, StateSet::DIFF);
         assert_ne!(before.steady_texts(), next.steady_texts());
         assert_eq!(click.steady_texts(), next.steady_texts());
         assert_eq!(next.passes, 1);
@@ -3325,7 +3419,7 @@ mod tests {
         let (_left, _right, mut state) = nested_folder_diff(TreeSort::default());
         let changes: [fn(&mut FolderState); 6] = [
             |state| state.tree_sort.flat = true,
-            |state| state.diff_filter.states = StateFilter::Diff,
+            |state| state.diff_filter.states = StateSet::DIFF,
             |state| state.diff_filter.show_parents = false,
             |state| state.tolerance.enabled = !state.tolerance.enabled,
             |state| state.path_filter = blacklist("dir_1/"),
@@ -3348,7 +3442,7 @@ mod tests {
     fn a_changed_sort_without_a_shown_folder_paints_in_one_pass_and_idles() {
         let mut state = FolderState::default();
         state.tree_sort.flat = true;
-        state.diff_filter.states = StateFilter::Diff;
+        state.diff_filter.states = StateSet::DIFF;
         let mut view = FolderView {
             state,
             panes: FolderPanes::default(),

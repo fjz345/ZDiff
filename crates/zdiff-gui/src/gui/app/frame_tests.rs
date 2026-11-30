@@ -314,6 +314,15 @@ fn painted_texts(
     app: &mut ZApp,
     events: Vec<egui::Event>,
 ) -> Vec<(String, egui::Pos2)> {
+    painted_texts_at(ctx, app, SCREEN.x, events)
+}
+
+fn painted_texts_at(
+    ctx: &egui::Context,
+    app: &mut ZApp,
+    width: f32,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Pos2)> {
     fn shape_texts(shape: &egui::Shape, texts: &mut Vec<(String, egui::Pos2)>) {
         match shape {
             egui::Shape::Text(text) => texts.push((
@@ -326,7 +335,10 @@ fn painted_texts(
     }
     let mut frame = eframe::Frame::_new_kittest();
     let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, SCREEN.y),
+        )),
         events,
         ..Default::default()
     };
@@ -1069,4 +1081,56 @@ fn a_compare_running_when_a_row_is_opened_finishes_after_back() {
     frames_until(&ctx, &mut app, "finished the compare", |app, texts| {
         !app.folder.is_comparing() && texts.iter().any(|text| text.contains(", 0 pending"))
     });
+}
+
+#[test]
+fn a_path_edit_stays_open_and_uncommitted_while_the_file_meta_drops_and_returns() {
+    let dir = tempdir().unwrap();
+    let paths = write_pair(dir.path(), "txt", b"a\n", b"b\n");
+    let (ctx, mut app) = loaded_app(&paths, |_| {});
+    let narrow = 600.0;
+    let shows_meta = |texts: &[(String, egui::Pos2)]| {
+        texts.iter().any(|(text, _)| text.starts_with("2 B · "))
+    };
+    let left_text = |texts: &[(String, egui::Pos2)], width: f32, wanted: &str| {
+        texts
+            .iter()
+            .find(|(text, pos)| text == wanted && pos.x < width / 2.0)
+            .map(|(_, pos)| *pos)
+    };
+    let texts = painted_texts(&ctx, &mut app, Vec::new());
+    assert!(shows_meta(&texts));
+    let name = left_text(&texts, SCREEN.x, "a.txt").unwrap();
+    let edit = texts
+        .iter()
+        .find(|(text, pos)| {
+            text == "Edit" && pos.x < SCREEN.x / 2.0 && (pos.y - name.y).abs() < 2.0
+        })
+        .map(|(_, pos)| *pos)
+        .unwrap();
+    painted_texts(&ctx, &mut app, vec![egui::Event::PointerMoved(edit)]);
+    for pressed in [true, false] {
+        let button = egui::Event::PointerButton {
+            pos: edit,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        painted_texts(&ctx, &mut app, vec![button]);
+    }
+    painted_texts(&ctx, &mut app, Vec::new());
+    let typed = paths[1].display().to_string();
+    painted_texts(&ctx, &mut app, vec![egui::Event::Text(typed.clone())]);
+    assert!(left_text(&painted_texts(&ctx, &mut app, Vec::new()), SCREEN.x, &typed).is_some());
+
+    painted_texts_at(&ctx, &mut app, narrow, Vec::new());
+    let texts = painted_texts_at(&ctx, &mut app, narrow, Vec::new());
+    assert!(!shows_meta(&texts));
+    assert!(left_text(&texts, narrow, &typed).is_some(), "the edit closed");
+
+    painted_texts(&ctx, &mut app, Vec::new());
+    let texts = painted_texts(&ctx, &mut app, Vec::new());
+    assert!(shows_meta(&texts));
+    assert!(left_text(&texts, SCREEN.x, &typed).is_some(), "the edit closed");
+    assert_eq!(sides(&mut app)[0], UniversalPath::from(paths[0].clone()));
 }

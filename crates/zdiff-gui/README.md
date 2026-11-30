@@ -43,6 +43,7 @@ GUI for the zdiff and zdiff-folder crates: file diff, folder diff and 3-way merg
     - In-memory results cache: each diff stage keeps its last 16 results (up to 1.5 GB in all; a 4.6 MB pair keeps 12 option states, pairs up to about 3 MB all 16) and each side its last 6 file loads (32 MB), keyed by the file contents and the options that stage uses, so toggling an option back or returning to an earlier pair shows at once, in one frame. The pane remembers its row measurements, unified rows and patches for those results too. While an option change of the same files computes, the pane keeps showing the last diff with "Updating..." in the toolbar; a new file shows "Comparing files...". The worker counts each row's chars, so a first visit sizes rows without building their text (a few ms on a 4.6 MB pair). What still runs on the UI thread on a first visit: laying out the rows that wrap with word wrap on (about 10 ms per 25k lines, 35 ms at 4.6 MB) and building the Unified and single-side views (about 6 ms per 25k lines, 40 ms at 4.6 MB). The Patch view builds on a worker thread and shows the last patch until it is done. Unchanged local files (same size and modification time) and fixed revisions (`#rev`, `@change`, full commit SHA) are not read again; head, branch and index sides always are. Refresh and Recompute Diff compute from scratch
 * Sides, named Left and Right in menus and shortcuts
     - Breadcrumb path bar per side under a breadcrumb root bar, and a folder browser over that side to pick another file
+    - Each path bar ends with the loaded file's size and, for a local file, its modification time (local time; UTC off Windows); the right one adds the size difference and newer/older. Both drop it when a path bar would get narrower than 200 px
     - The path bars stay shown with no files loaded ("No file", "No root folder"), so a path can be typed before any diff
     - An empty pane shows both sides under their path bars, each outlined as a drop target, with the welcome and Open Left / Open Right over them. It takes a dropped file anywhere in either side's column, path bars included, split at the divider, for the side whose header that column shows (also with the sides swapped); files that fail to load show their errors there instead
     - A start without paths on the command line reopens the files or folders open at the last exit, depot and git revisions included (Options > Reopen Last Files and Folders, on by default); a local path that is gone, or a temp copy an external diff was handed, stays empty. Command line paths always win
@@ -85,20 +86,22 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - Tree guide lines, folder tint, dimmed equal rows; the tree background follows the light or dark style (Style window: Table background)
     - File type tag column per side (`img`, `bin`, `BP` for Blueprint `.uasset`, ...)
     - Sort by Name or State, cursor with keyboard navigation, next/previous differing file
+    - Hovering a name shows each side's size and modification time, the right side with the size difference and newer/older; a folder shows its file count and total size
     - Find with highlighted names
     - Blacklist and whitelist filters with presets
     - PDBs are compared by bytes here, so a rebuild always differs; open the row for the PDB viewer
 * Toolbar, in the file toolbar's place: Tree | Map | Duplicates, Collapse All (Expand All once anything is folded) / Expand Diffs Only and the option toggles in one row, the filters below. In a narrow window its groups wrap onto more rows instead of clipping
     - F: flat list by depth
-    - D: diff only
-    - P: show parent folders (with diff only)
+    - State filter, labelled with its preset: a click cycles All, Diff, =≠ (hides entries on one side only), = (same or similar); its ⏷ ticks Equal, Changed (also not compared yet), Left only, Right only (Custom when no preset matches; the last ticked box stays). A folder on both sides shows only for the entries kept below it
+    - P: show parent folders (with a state filter)
     - L: likeness bar, how alike each pair is (lines, pixels or bytes); hovering a file's bar shows where it differs, computed on the first hover: text a strip of changed lines per side, binary a strip of unequal bytes, images a thumbnail of the per-pixel difference
+    - D: details, each side's size and modification time right-aligned in its column (off by default); a folder shows the total size of the files the tree shows below it (filters and find apply, as in the map)
     - T: tolerance, differing files that pass the size, modification time or likeness criteria count as Similar
 * Map view (Ctrl+M toggles Tree and Map)
     - Squarified treemap of the rows the tree shows (filters and find apply): a box per file sized by its larger side, colored by its diff state, equal files muted
     - With L (likeness) on, a box present on both sides, files and folders alike, is colored by how alike its sides are, in the likeness bar's colors (Style: Difference colors), with a legend in the breadcrumb row; boxes on one side only or not compared or measured yet keep their state color
     - A thin bar on a differing file shows the smaller side's share of the larger one
-    - Hover shows the path, both sizes, the state and the likeness, and for a differing file on disk where the pair differs (the likeness tooltip's map: changed lines per side, changed bytes or the image difference; Similar pairs once compared); click selects (the tree follows), double-click opens the diff
+    - Hover shows the path, both sizes (a file's with its modification time), the state and the likeness, and for a differing file on disk where the pair differs (the likeness tooltip's map: changed lines per side, changed bytes or the image difference; Similar pairs once compared); click selects (the tree follows), double-click opens the diff
     - Click a folder to zoom in; the breadcrumb, Backspace or the mouse back button zoom out (over a zoomed-in map the back button zooms out instead of going back)
     - Scroll (or Ctrl+scroll, pinch) zooms about the pointer, so boxes merged into `+N` and closed folders open up into named boxes; drag pans a zoomed map; middle-click, the Fit button, Backspace or the mouse back button show the whole folder again, and every folder change starts fitted
 * Duplicates view (Ctrl+D toggles it with the folder diff): finds duplicate files in the left folder

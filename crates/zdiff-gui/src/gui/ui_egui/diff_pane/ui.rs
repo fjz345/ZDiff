@@ -107,7 +107,7 @@ impl FileDiffPane {
         let action_hint = |action: FileAction| hint(action, action.label());
 
         if let Some(folder) = ctx.folder.as_deref_mut() {
-            folder.toolbar_ui(ui);
+            folder.toolbar_ui(ui, ctx.sides_swapped);
         } else {
             toolbar(ui, |ui| {
                 toolbar_group(ui, |ui| {
@@ -510,6 +510,7 @@ impl FileDiffPane {
                                 [&ctx.file_source_path, &ctx.file_target_path],
                                 ctx.file_source_label.is_some() || ctx.file_target_label.is_some(),
                             );
+                            let meta_lines = pair_meta_lines(ctx.file_metas, shown[1]);
                             let file_path_bar = |ui: &mut egui::Ui,
                                                  id_salt: &str,
                                                  path: &UniversalPath,
@@ -518,7 +519,8 @@ impl FileDiffPane {
                                                  root: Option<&UniversalPath>,
                                                  is_valid: bool,
                                                  load_error: Option<&str>,
-                                                 spinner_active: bool|
+                                                 spinner_active: bool,
+                                                 meta: Option<&str>|
                              -> (Option<UniversalPath>, Option<String>, bool) {
                                 let segments = bar_segments(path, label, empty_side);
                                 let dim = if path.is_empty() { segments.len() } else { dim };
@@ -536,17 +538,51 @@ impl FileDiffPane {
                                                 revision_dropdown(ui, id_salt, path_kind, path, previous)
                                             })
                                             .flatten();
-                                        let bar = ui.scope(|ui| {
-                                            path_bar(
-                                                ui,
-                                                id_salt,
-                                                &segments,
-                                                dim,
-                                                |i| i + 1 < segments.len(),
-                                                error.as_deref(),
-                                                true,
-                                            )
+                                        let bar_ui = |ui: &mut egui::Ui| {
+                                            ui.scope(|ui| {
+                                                path_bar(
+                                                    ui,
+                                                    id_salt,
+                                                    &segments,
+                                                    dim,
+                                                    |i| i + 1 < segments.len(),
+                                                    error.as_deref(),
+                                                    true,
+                                                )
+                                            })
+                                        };
+                                        const MIN_PATH_BAR_WIDTH: f32 = 200.0;
+                                        let meta = meta.filter(|_| {
+                                            let font = egui::TextStyle::Small.resolve(ui.style());
+                                            let widest_meta = ui.fonts_mut(|fonts| {
+                                                meta_lines
+                                                    .iter()
+                                                    .flatten()
+                                                    .map(|line| {
+                                                        fonts
+                                                            .layout_no_wrap(
+                                                                line.clone(),
+                                                                font.clone(),
+                                                                egui::Color32::PLACEHOLDER,
+                                                            )
+                                                            .size()
+                                                            .x
+                                                    })
+                                                    .fold(0.0, f32::max)
+                                            });
+                                            ui.available_width() - widest_meta >= MIN_PATH_BAR_WIDTH
                                         });
+                                        // Also without meta: path_bar keys its edit on this nesting.
+                                        let right_to_left =
+                                            egui::Layout::right_to_left(egui::Align::Center);
+                                        let bar = ui
+                                            .with_layout(right_to_left, |ui| {
+                                                if let Some(meta) = meta {
+                                                    ui.label(egui::RichText::new(meta).small().weak());
+                                                }
+                                                bar_ui(ui)
+                                            })
+                                            .inner;
                                         (picked, bar)
                                     })
                                     .inner;
@@ -607,6 +643,7 @@ impl FileDiffPane {
                                                     ctx.file_source_path_valid,
                                                     ctx.file_source_load_error.as_deref(),
                                                     ctx.file_source_loading,
+                                                    meta_lines[0].as_deref(),
                                                 );
                                                 ui.separator();
                                             })
@@ -635,6 +672,7 @@ impl FileDiffPane {
                                                     ctx.file_target_path_valid,
                                                     ctx.file_target_load_error.as_deref(),
                                                     ctx.file_target_loading,
+                                                    meta_lines[1].as_deref(),
                                                 );
                                                 ui.separator();
                                             })
