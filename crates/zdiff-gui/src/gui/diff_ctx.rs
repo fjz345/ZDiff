@@ -327,7 +327,7 @@ impl RowBlock {
         self.rows.len() - self.top - usize::from(!self.expanded())
     }
 
-    fn total(&self) -> usize {
+    pub fn total(&self) -> usize {
         self.top + self.hidden + self.bottom()
     }
 

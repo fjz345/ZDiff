@@ -1,3 +1,4 @@
+mod band;
 mod center;
 mod collapsed;
 mod copy;
@@ -16,6 +17,7 @@ mod trace;
 mod ui;
 mod unified;
 
+use band::*;
 use center::*;
 use collapsed::*;
 use copy::*;

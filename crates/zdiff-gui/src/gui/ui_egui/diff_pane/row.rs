@@ -13,7 +13,7 @@ pub(in crate::ui_egui) struct RowCtx<'a, T: RawTokenTrait> {
     pub(in crate::ui_egui) accent_line_num: bool,
     pub(in crate::ui_egui) find: RowFind<'a>,
     pub(in crate::ui_egui) selectable: bool,
-    pub(in crate::ui_egui) hidden_rows: Option<usize>,
+    pub(in crate::ui_egui) band: Option<BlockBand<'a>>,
     pub(in crate::ui_egui) code_language: &'a str,
     pub(in crate::ui_egui) trace: Option<&'a PhaseTrace>,
 }
@@ -58,7 +58,7 @@ impl FileDiffPane {
             accent_line_num,
             find,
             selectable,
-            hidden_rows,
+            mut band,
             code_language,
             trace,
         } = row;
@@ -354,6 +354,13 @@ impl FileDiffPane {
                     role_color(ui.ctx(), FileRole::CollapsedRow),
                     highlight,
                 );
+                if let Some(band) = &mut band {
+                    if band.hovered {
+                        paint_band_hover(ui, extended_rect);
+                    }
+                    let id = egui::Id::new(("block_band", band.block.key, side as usize));
+                    band_hit(ui, id, band.block, band.shown_rows, band.request);
+                }
 
                 ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                     ui.horizontal_centered(|ui| {
@@ -370,7 +377,11 @@ impl FileDiffPane {
 
                         ui.add_space(GUTTER_GAP);
 
-                        ui.add(egui::Label::new(collapsed_label(hidden_rows)).selectable(false));
+                        let block = band.as_ref().map(|band| band.block);
+                        ui.add(egui::Label::new(collapsed_label(block)).selectable(false));
+                        if let Some(band) = band.as_mut().filter(|band| band.links) {
+                            band_links(ui, band.block, band.shown_rows, band.request);
+                        }
 
                         if selectable {
                             let galley = copy_marker_galley(ui, COPY_MARKER_NO_LINE);
@@ -393,26 +404,29 @@ impl FileDiffPane {
     }
 }
 
-fn collapsed_label(hidden_rows: Option<usize>) -> egui::RichText {
-    let label = hidden_rows.map_or_else(|| "Collapsed context".to_owned(), hidden_lines_label);
-    egui::RichText::new(label)
-        .color(egui::Color32::from_gray(130))
-        .size(11.0)
+fn collapsed_label(block: Option<&RowBlock>) -> egui::RichText {
+    let label = block.map_or_else(
+        || "Collapsed context".to_owned(),
+        |block| hidden_lines_label(block.hidden),
+    );
+    band_text(label)
 }
 
 pub(super) fn collapsed_label_right(
     ui: &egui::Ui,
     row_left: f32,
     gutter: Gutter,
-    hidden_rows: Option<usize>,
+    block: &RowBlock,
+    links_shown_rows: Option<usize>,
 ) -> f32 {
-    let label = egui::WidgetText::from(collapsed_label(hidden_rows)).into_galley(
+    let label = egui::WidgetText::from(collapsed_label(Some(block))).into_galley(
         ui,
         None,
         f32::INFINITY,
         egui::FontSelection::Default,
     );
-    row_left + gutter.width() + GUTTER_GAP + label.size().x
+    let links = links_shown_rows.map_or(0.0, |shown_rows| band_links_width(ui, block, shown_rows));
+    row_left + gutter.width() + GUTTER_GAP + label.size().x + links
 }
 
 pub(super) const STRIPE_SPACING: f32 = 8.0;
