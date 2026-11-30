@@ -558,18 +558,17 @@ impl FileDiffPane {
                                             });
                                             ui.available_width() - widest_meta >= MIN_PATH_BAR_WIDTH
                                         });
-                                        let bar = match meta {
-                                            Some(meta) => {
-                                                let right_to_left =
-                                                    egui::Layout::right_to_left(egui::Align::Center);
-                                                ui.with_layout(right_to_left, |ui| {
+                                        // Also without meta: path_bar keys its edit on this nesting.
+                                        let right_to_left =
+                                            egui::Layout::right_to_left(egui::Align::Center);
+                                        let bar = ui
+                                            .with_layout(right_to_left, |ui| {
+                                                if let Some(meta) = meta {
                                                     ui.label(egui::RichText::new(meta).small().weak());
-                                                    bar_ui(ui)
-                                                })
-                                                .inner
-                                            }
-                                            None => bar_ui(ui),
-                                        };
+                                                }
+                                                bar_ui(ui)
+                                            })
+                                            .inner;
                                         (picked, bar)
                                     })
                                     .inner;
