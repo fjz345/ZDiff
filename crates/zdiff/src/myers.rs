@@ -794,8 +794,8 @@ where
     Some(align_runs_to_line_ends(&local, s, t, cmp, is_line_end))
 }
 
-/// A hunk side's fully ignored lines, when only that side has any and it keeps a line with a key:
-/// token Myers would pair their line breaks with the other side's changed lines.
+/// A hunk side's fully ignored lines, when only that side has any and its other lines alone match
+/// the other side's in number: token Myers would pair their line breaks with changed lines.
 fn surplus_ignored_lines<T: RawTokenTrait>(
     hunk: &LineHunk,
     s: &[T],
@@ -812,14 +812,16 @@ fn surplus_ignored_lines<T: RawTokenTrait>(
             .into_iter()
             .filter(|line| mask[line.clone()].iter().all(|&flag| flag))
             .collect();
-        let keeps_key = ignored.len() < total;
-        (ignored, keeps_key)
+        let keyed = total - ignored.len();
+        (ignored, keyed, total)
     };
-    let (source_lines, source_keeps_key) = ignored_lines(s, &ignore.source[hunk.source.clone()]);
-    let (target_lines, target_keeps_key) = ignored_lines(t, &ignore.target[hunk.target.clone()]);
+    let (source_lines, source_keyed, source_total) =
+        ignored_lines(s, &ignore.source[hunk.source.clone()]);
+    let (target_lines, target_keyed, target_total) =
+        ignored_lines(t, &ignore.target[hunk.target.clone()]);
     match (source_lines.is_empty(), target_lines.is_empty()) {
-        (false, true) if source_keeps_key => Some((Side::Source, source_lines)),
-        (true, false) if target_keeps_key => Some((Side::Target, target_lines)),
+        (false, true) if source_keyed >= target_total => Some((Side::Source, source_lines)),
+        (true, false) if target_keyed >= source_total => Some((Side::Target, target_lines)),
         _ => None,
     }
 }

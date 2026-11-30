@@ -1264,6 +1264,16 @@ mod tests {
                     "x();\nbar1();\nbar2();\ny();\n",
                     vec![vec![(1, 1), (2, 2), (3, -1), (4, 3), (5, 4)]],
                 ),
+                (
+                    "x();\nfoo\nfn f() {}\ny();\n",
+                    "x();\nbar\n\ny();\n",
+                    vec![vec![(1, 1), (2, 2), (3, 3), (4, 4)]],
+                ),
+                (
+                    "x();\nfoo();\nbar();\ny();\n",
+                    "x();\nfoo2();\n// bar();\ny();\n",
+                    vec![vec![(1, 1), (2, 2), (3, 3), (4, 4)]],
+                ),
             ];
             let line_num = |content: &LineContent| match content {
                 LineContent::Code { line_num, .. } => *line_num,
