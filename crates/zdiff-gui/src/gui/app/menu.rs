@@ -16,7 +16,7 @@ use crate::{
     language_icon::{emoji_renders, language_icon, show_language_icon},
     p4::{P4Profiles, ui_p4_profiles, update_p4_profiles},
     phase_trace_window::ui_phase_trace,
-    folder::{folder_keymap::FolderAction, fs_tree::FolderRole},
+    folder::{folder_keymap::FolderAction, fs_tree::FolderRole, open_file},
     ui_egui::{export, file_role::FileRole, syntax},
     viewer::{FfmpegSetting, SharedKinds, ui_extension_map, ui_ffmpeg_setting},
 };
@@ -339,6 +339,9 @@ impl ZApp {
                             .clicked()
                         {
                             self.folder.open_tools_window();
+                        }
+                        if folders {
+                            open_file::options_ui(ui, self.folder.open_file_settings_mut());
                         }
                         ui.checkbox(&mut self.show_frame_breakdown, "Frame Time Breakdown");
                     });

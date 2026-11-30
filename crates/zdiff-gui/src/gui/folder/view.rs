@@ -34,6 +34,7 @@ use crate::folder::{
     export::{folder_diff_report, save_report},
     folder_keymap::{self, FolderAction},
     fs_tree::{FileSystemView, RowsId, VisibleRowTwoFolderDiff, apply_blueprint_results},
+    open_file::OpenFileSettings,
     panes::{PathDiffView, TreeBehavior, ViewChoice},
     path_diff_pane::{FilterPresets, PathDiffPane},
     revision_open,
@@ -131,6 +132,8 @@ pub struct FolderState {
     conflict_map_resolved: HashMap<String, PathBuf>,
 
     diff_config: DiffToolConfig,
+    #[serde(default)]
+    open_file: OpenFileSettings,
     #[serde(skip)]
     tool_message: Option<ToolMessage>,
     #[serde(default, deserialize_with = "folder_keymap::deserialize_keymap")]
@@ -926,6 +929,10 @@ impl FolderView {
         &self.state.keymap
     }
 
+    pub fn open_file_settings_mut(&mut self) -> &mut OpenFileSettings {
+        &mut self.state.open_file
+    }
+
     pub fn duplicates_shown(&self) -> bool {
         self.panes.view == ViewChoice::Duplicates
     }
@@ -1062,7 +1069,7 @@ impl FolderPanes {
                         )
                 };
                 let events: Vec<_> = i.events.iter().filter(|e| !claimed(e)).cloned().collect();
-                keymap.dispatch(&events, keyboard_taken)
+                folder_keymap::dispatch(keymap, &events, keyboard_taken)
             })
         };
         self.polled = PolledInput {
@@ -1132,6 +1139,7 @@ impl FolderPanes {
             conflict_map_resolved: &mut app_ctx.conflict_map_resolved,
 
             diff_tool_config: &app_ctx.diff_config,
+            open_file: &app_ctx.open_file,
             tool_message: &mut app_ctx.tool_message,
             path_filter: &mut app_ctx.path_filter,
             filter_presets: &mut app_ctx.filter_presets,
@@ -1310,6 +1318,7 @@ mod tests {
     use crate::app::ZApp;
     use crate::folder::folder_keymap::FolderAction;
     use crate::folder::fs_tree::{DiffState, FileSystemView};
+    use crate::folder::open_file::{FileOpener, OpenFileSettings};
     use crate::folder::panes::ViewChoice;
     use crate::folder::path_diff_pane::{BLACKLIST_PRESETS, FilterField, FilterPresets, PaneView};
     use crate::folder::roots::Side;
@@ -1595,6 +1604,35 @@ mod tests {
         let restored: FolderState = serde_json::from_value(json).unwrap();
 
         assert_eq!(restored.keymap, Keymap::default());
+    }
+
+    #[test]
+    fn a_state_saved_before_the_open_file_settings_opens_files_in_zdiff_on_double_click() {
+        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+        json.as_object_mut().unwrap().remove("open_file").unwrap();
+
+        let restored: FolderState = serde_json::from_value(json).unwrap();
+
+        for settings in [restored.open_file, FolderState::default().open_file] {
+            assert_eq!(settings.opener, FileOpener::ZDiff);
+            assert!(settings.double_click_opens_file);
+        }
+    }
+
+    #[test]
+    fn the_open_file_settings_survive_a_restart() {
+        let mut state = FolderState::default();
+        state.open_file = OpenFileSettings {
+            opener: FileOpener::Command,
+            program: "code".to_owned(),
+            arguments: "--goto \"{path}\"".to_owned(),
+            double_click_opens_file: false,
+        };
+
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: FolderState = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(restored.open_file, state.open_file);
     }
 
     #[test]

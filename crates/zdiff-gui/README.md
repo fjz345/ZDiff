@@ -72,13 +72,14 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
 
 * Shared with the file viewers: the path bars, the "Source control" dropdown per side (a git revision, or a Perforce depot folder, changelist or shelf, with its "Back to ..." entry), Swap Sides, Clear Paths, Undo / Redo (Back / Forward, mouse buttons included) over one history of files and folders, Options > Link Horizontal Scrolling, the Style window and its Difference colors, the frame rate counter, and the one Keyboard Shortcuts window (Ctrl+O), which lists the folder diff's own actions in a "Folder diff" section. Esc closes nothing
 * A row opens in the same window with the bundled tool (zdiff-gui), for disk, git and depot rows; Back returns to the folder diff with its views, folding, cursor, scroll and filters as they were. A tool set to an explicit exe path, or any other tool, opens a separate process. While a file pair shows, scans and compares keep running and their results are applied on return
+* Enter, Ctrl+D, a double-click in the center column and the row menu's Open Diff open the selected file pair. Ctrl+Enter (the left side, else the right), a double-click on a file's name and the row menu's Open File open that one file, as Options > Open Files With says: ZDiff (the default: the file alone on its side, the other side empty, Back returns), the system's default app, or a custom command with a `{path}` argument. The last two need a file on disk, so git and depot rows open in ZDiff only. Options > Double-click Opens File (on by default) off makes a name's double-click open the diff too. F5 refreshes like Ctrl+R
 * Two-folder tree diff
     - Background scan and compare, rows show Pending until compared; counts and timings in the status line under the tree
     - A side that can't be scanned (a missing folder, a cancelled scan) shows its error on that side; Refresh or a new path scans again
     - Compare and likeness results survive rescans in memory-bounded caches (256 MiB each, least recently used pairs dropped first); a likeness is only reused when measured with the same file kinds and pixel tolerance
     - Rebuilt rows (compare finished, sort, filters) keep the top row of the view in place, or its nearest shown folder
     - Compared rows are cached in memory per path filter and tolerance (last 6), so sort, diff only, flat and switching a filter or tolerance back skip the rebuild (about 130 ms down to 20 ms for 52,000 rows); a rescan or new compare results drop them
-    - Right-click menu on rows (set as root, set as Left/Right folder, open in Explorer, copy path)
+    - Right-click menu on rows (open diff, open file, set as root, set as Left/Right folder, open in Explorer, copy path)
     - Tree guide lines, folder tint, dimmed equal rows; the tree background follows the light or dark style (Style window: Table background)
     - File type tag column per side (`img`, `bin`, `BP` for Blueprint `.uasset`, ...)
     - Sort by Name or State, cursor with keyboard navigation, next/previous differing file
@@ -98,7 +99,7 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - Hover shows the path, both sizes, the state and the likeness, and for a differing file on disk where the pair differs (the likeness tooltip's map: changed lines per side, changed bytes or the image difference; Similar pairs once compared); click selects (the tree follows), double-click opens the diff
     - Click a folder to zoom in; the breadcrumb, Backspace or the mouse back button zoom out (over a zoomed-in map the back button zooms out instead of going back)
     - Scroll (or Ctrl+scroll, pinch) zooms about the pointer, so boxes merged into `+N` and closed folders open up into named boxes; drag pans a zoomed map; middle-click, the Fit button, Backspace or the mouse back button show the whole folder again, and every folder change starts fitted
-* Duplicates view (Ctrl+D toggles it with the folder diff): finds duplicate files in the left folder
+* Duplicates view (Ctrl+Shift+D toggles it with the folder diff): finds duplicate files in the left folder
     - Size collisions hashed in the background, with progress and Cancel
     - Duplicate groups shown inline in the tree; Duplicates only, Flat, Show parent folders and Hash column toggles
     - Keep this, next/previous group, then Resolve recycles the non-keepers

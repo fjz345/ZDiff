@@ -101,10 +101,16 @@ impl SharedAction {
                     modifiers: Modifiers::ALT,
                 },
             ],
-            Self::Refresh => &[Shortcut::Key {
-                key: Key::R,
-                modifiers: CTRL,
-            }],
+            Self::Refresh => &[
+                Shortcut::Key {
+                    key: Key::R,
+                    modifiers: CTRL,
+                },
+                Shortcut::Key {
+                    key: Key::F5,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
             Self::Find => &[Shortcut::Key {
                 key: Key::F,
                 modifiers: CTRL,
@@ -367,7 +373,16 @@ mod tests {
                 SharedAction::PrevDiff,
                 vec![ctrl(Key::Num1), alt(Key::ArrowUp)],
             ),
-            (SharedAction::Refresh, vec![ctrl(Key::R)]),
+            (
+                SharedAction::Refresh,
+                vec![
+                    ctrl(Key::R),
+                    Shortcut::Key {
+                        key: Key::F5,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            ),
             (SharedAction::Find, vec![ctrl(Key::F)]),
             (SharedAction::OpenKeybindings, vec![ctrl(Key::O)]),
             (SharedAction::SwapSides, vec![ctrl_shift(Key::S)]),

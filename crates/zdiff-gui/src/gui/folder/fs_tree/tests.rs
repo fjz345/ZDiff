@@ -1,9 +1,10 @@
 use crate::folder::fs_tree::{
     ContentWidths, CursorRowsCache, DiffState, EXPANDER_WIDTH, FileSystemView, RowLayout, RowsId,
     TREE_INDENT, TreeTable, VisibleRowTwoFolderDiff, aggregate_folder_state,
-    apply_blueprint_results, apply_cursor_request, cursor_keys, side_width, single_side_rows,
-    tree_hidden, two_folder_cursor_rows,
+    apply_blueprint_results, apply_cursor_request, cursor_keys, left_else_right, open_row_file,
+    side_width, single_side_rows, tree_hidden, two_folder_cursor_rows,
 };
+use crate::folder::open_file::{FileOpener, OpenFileSettings};
 use crate::folder::revision_open;
 use crate::folder::status_line::ToolMessage;
 use crate::folder::tree_compare::pending_pairs;
@@ -2056,6 +2057,50 @@ fn a_git_or_depot_row_opened_with_the_default_tool_asks_for_the_revision_paths()
     let error = unlisted.error.unwrap();
     assert!(error.contains("b.txt was not listed"), "{error}");
     assert!(!revision_open::is_fetching());
+}
+
+#[test]
+fn opening_a_file_alone_puts_it_on_its_side_and_only_zdiff_opens_a_revision() {
+    let (left_dir, right_dir) = two_folder_trees();
+    let git = ContentSource::Git(GitContent {
+        model_root: left_dir.path().to_path_buf(),
+        repo_root: PathBuf::from("D:/repo"),
+        dir: "src".into(),
+        commit: Some("abc".into()),
+    });
+    let left = revision_view(left_dir.path(), git);
+    let right = load_view(right_dir.path());
+    let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
+    let row = |rel_path: &str| rows.iter().find(|row| row.rel_path == rel_path).unwrap();
+    let views = [Some(&left), Some(&right)];
+    let zdiff = OpenFileSettings::default();
+
+    let left_revision = UniversalPath::Git(
+        PathBuf::from("D:/repo").join("src").join("b.txt"),
+        GitRev::Rev("abc".into()),
+    );
+    assert_eq!(
+        open_row_file(views, row("b.txt"), 0, &zdiff),
+        in_app_open([left_revision, UniversalPath::default()])
+    );
+    let right_file = UniversalPath::Local(right_dir.path().join("b.txt"));
+    assert_eq!(
+        open_row_file(views, row("b.txt"), 1, &zdiff),
+        in_app_open([UniversalPath::default(), right_file])
+    );
+
+    let default_app = OpenFileSettings {
+        opener: FileOpener::DefaultApp,
+        ..OpenFileSettings::default()
+    };
+    let blocked = open_row_file(views, row("b.txt"), 0, &default_app).unwrap();
+    assert_eq!(blocked.open_in_app, None);
+    assert!(blocked.error.unwrap().contains("Not a file on disk"));
+
+    assert_eq!(open_row_file(views, row("left_only.txt"), 1, &zdiff), None);
+    assert_eq!(left_else_right(row("left_only.txt")), 0);
+    assert_eq!(left_else_right(row("right_only.txt")), 1);
+    assert_eq!(left_else_right(row("b.txt")), 0);
 }
 
 #[test]

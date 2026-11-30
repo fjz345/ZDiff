@@ -10,6 +10,7 @@ use crate::folder::{
     duplicate_files_pane::DuplicateFilesPaneCtx,
     folder_keymap::FolderAction,
     fs_tree::{FileSystemView, RowsId, VisibleRowTwoFolderDiff},
+    open_file::OpenFileSettings,
     path_diff_pane::{FilterPresets, PaneView, PathDiffPaneCtx},
     status_line::ToolMessage,
     tree_compare::TreeCompare,
@@ -79,6 +80,7 @@ pub struct TreeBehavior<'a, 'b> {
     pub conflict_map: &'a mut HashMap<String, Vec<PathBuf>>,
     pub conflict_map_resolved: &'a mut HashMap<String, PathBuf>,
     pub diff_tool_config: &'a DiffToolConfig,
+    pub open_file: &'a OpenFileSettings,
     pub tool_message: &'a mut Option<ToolMessage>,
     pub path_filter: &'a mut PathFilter,
     pub filter_presets: &'a mut FilterPresets,
@@ -98,6 +100,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
     pub fn create_path_diff_ctx<'c>(&'c mut self) -> PathDiffPaneCtx<'c, 'b> {
         PathDiffPaneCtx {
             diff_tool_config: self.diff_tool_config,
+            open_file: self.open_file,
             tool_message: self.tool_message,
             path_filter: self.path_filter,
             filter_presets: self.filter_presets,
@@ -125,6 +128,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
             tree_sort: self.tree_sort,
             duplicates_filter: self.duplicates_filter,
             diff_tool_config: self.diff_tool_config,
+            open_file: self.open_file,
             tool_message: self.tool_message,
             keyboard_taken: self.keyboard_taken,
 

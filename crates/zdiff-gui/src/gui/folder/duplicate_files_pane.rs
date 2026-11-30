@@ -49,6 +49,7 @@ use crate::folder::fs_tree::draw_ui_folder_tree;
 use crate::folder::fs_tree::single_side_rows;
 use crate::folder::fs_tree::tree_hidden;
 use crate::folder::fs_tree::two_folder_cursor_rows;
+use crate::folder::open_file::OpenFileSettings;
 use crate::folder::panes::PathDiffView;
 use crate::folder::panes::ViewChoice;
 use crate::folder::panes::view_switch;
@@ -669,6 +670,7 @@ pub struct DuplicateFilesPaneCtx<'a, 'b> {
     pub tree_sort: &'a mut TreeSort,
     pub duplicates_filter: &'a mut DuplicatesFilter,
     pub diff_tool_config: &'a DiffToolConfig,
+    pub open_file: &'a OpenFileSettings,
     pub tool_message: &'a mut Option<ToolMessage>,
     pub keyboard_taken: bool,
 
@@ -885,7 +887,9 @@ impl DuplicateFilesPane {
                 | FolderAction::OpenDiffTools
                 | FolderAction::ToggleDiffMode
                 | FolderAction::Export
-                | FolderAction::ToggleMap => continue,
+                | FolderAction::ToggleMap
+                | FolderAction::OpenDiff
+                | FolderAction::OpenFile => continue,
             };
             let Some((cursor, expand)) =
                 group_jump(&self.cursor, view, rows, groups, flat, forward)
@@ -1284,6 +1288,7 @@ impl DuplicateFilesPane {
                     rows_id: cache.id,
                     root_requests: ctx.path_diff_view.root_requests,
                     diff_tool_config: ctx.diff_tool_config,
+                    open_file: ctx.open_file,
                     tool_message: ctx.tool_message,
                     cursor: &mut self.cursor,
                     rows_cache: &mut self.cursor_rows,
@@ -1613,6 +1618,7 @@ mod tests {
                 tree_sort: &mut self.tree_sort,
                 duplicates_filter: &mut self.duplicates_filter,
                 diff_tool_config: &self.diff_tool_config,
+                open_file: &OpenFileSettings::default(),
                 tool_message: &mut self.tool_message,
                 keyboard_taken: false,
                 conflict_map: &mut self.conflict_map,

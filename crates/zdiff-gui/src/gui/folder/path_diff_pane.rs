@@ -19,6 +19,7 @@ use crate::folder::{
         CursorRowsCache, DiffState, FileSystemView, FolderTreeCtx, TreeMode, TreeTable,
         TwoFolderTable, draw_ui_folder_tree,
     },
+    open_file::OpenFileSettings,
     panes::{PathDiffView, ViewChoice, view_switch},
     status_line::ToolMessage,
     tree_compare::TreeCompare,
@@ -35,6 +36,7 @@ pub struct PathDiffPaneCtx<'a, 'b> {
 
     // User Interaction State
     pub diff_tool_config: &'a DiffToolConfig,
+    pub open_file: &'a OpenFileSettings,
     pub tool_message: &'a mut Option<ToolMessage>,
     pub path_filter: &'a mut PathFilter,
     pub filter_presets: &'a mut FilterPresets,
@@ -265,6 +267,7 @@ impl PathDiffPane {
                 rows_id: ctx.path_diff_view.rows_id,
                 root_requests: ctx.path_diff_view.root_requests,
                 diff_tool_config: ctx.diff_tool_config,
+                open_file: ctx.open_file,
                 tool_message: ctx.tool_message,
                 cursor: &mut self.cursor,
                 rows_cache: &mut self.rows_cache,

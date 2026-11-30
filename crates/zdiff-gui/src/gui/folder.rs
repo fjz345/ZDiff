@@ -2,6 +2,7 @@ pub mod duplicate_files_pane;
 pub mod export;
 pub mod folder_keymap;
 pub mod fs_tree;
+pub mod open_file;
 pub mod panes;
 pub mod path_diff_pane;
 pub mod revision_open;
