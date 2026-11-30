@@ -1,5 +1,7 @@
 use super::{
-    ZApp, folder_mode,
+    ZApp,
+    counterpart::run_switch_header_source,
+    folder_mode,
     launch::toggle_all_options,
     menu::MenuCtx,
     nav::{back_to_previous_revision, previous_revision},
@@ -79,6 +81,7 @@ impl ZApp {
                 viewers,
                 viewer_override,
                 viewer_fallback,
+                header_source_check,
                 kinds,
                 ffmpeg,
                 pdb_options,
@@ -94,6 +97,10 @@ impl ZApp {
                 detected_languages,
                 p4_profiles,
                 regex_ignore_presets,
+                remember_last_paths,
+                last_paths: _,
+                last_folders: _,
+                pick_dir,
             } = app_ctx;
             let timed = frame_stats::scope("Language detection");
             let detected = [
@@ -149,6 +156,8 @@ impl ZApp {
                     revert_buttons,
                     text_diff_shown,
                     folders,
+                    remember_last_paths,
+                    pick_dir: pick_dir.as_deref(),
                 },
             );
             self.frame_stats.mark("Menu bar and windows");
@@ -353,6 +362,8 @@ impl ZApp {
                     revert_request: &mut None,
                     block_toggle_request: &mut block_toggle_request,
                     open_pair_request: &mut open_pair_request,
+                    header_source_refusal: header_source_check.refusal(),
+                    header_source_request: &mut false,
                     scope_breadcrumb: *scope_breadcrumb,
                     scope_block_headers: *scope_block_headers,
                     revert_buttons: *revert_buttons,
@@ -450,12 +461,16 @@ impl ZApp {
             }
 
             match behavior.ctx_file_diff.open_file_request.take() {
-                Some(ActiveSide::Left) => {
-                    Self::open_file_picker(app_ctx.file_1.get_tx(), ctx.clone())
-                }
-                Some(ActiveSide::Right) => {
-                    Self::open_file_picker(app_ctx.file_2.get_tx(), ctx.clone())
-                }
+                Some(ActiveSide::Left) => Self::open_file_picker(
+                    app_ctx.file_1.get_tx(),
+                    app_ctx.pick_dir.as_deref(),
+                    ctx.clone(),
+                ),
+                Some(ActiveSide::Right) => Self::open_file_picker(
+                    app_ctx.file_2.get_tx(),
+                    app_ctx.pick_dir.as_deref(),
+                    ctx.clone(),
+                ),
                 None => {}
             }
             if let Some(file_path) = behavior.ctx_file_diff.load_file_1_request.take() {
@@ -469,6 +484,9 @@ impl ZApp {
             if let Some([left, right]) = behavior.ctx_file_diff.open_pair_request.take() {
                 app_ctx.file_1.restore_path(left, None);
                 app_ctx.file_2.restore_path(right, None);
+            }
+            if *behavior.ctx_file_diff.header_source_request {
+                run_switch_header_source(&mut app_ctx.file_1, &mut app_ctx.file_2);
             }
             match behavior.ctx_file_diff.back_to_previous_request.take() {
                 Some(ActiveSide::Left) => {

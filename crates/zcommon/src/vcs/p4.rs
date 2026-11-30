@@ -330,7 +330,7 @@ pub fn parse_files_at_head(ztag: &str) -> Vec<String> {
         .collect()
 }
 
-fn is_delete_action(action: Option<&str>) -> bool {
+pub fn is_delete_action(action: Option<&str>) -> bool {
     matches!(action, Some("delete" | "move/delete"))
 }
 
@@ -514,6 +514,18 @@ pub fn list_files_with_digests(
     p4.run_cancellable(&args, cancel)
         .and_then(|out| parse_fstat_digests(&out))
         .map_err(|e| command_error(&args, e))
+}
+
+pub fn existing_depot_files(p4: &impl P4Runner, files: &str) -> Result<Vec<String>, String> {
+    let args = ["-ztag", "fstat", "-T", "depotFile,headAction", files];
+    let out = p4.run(&args).map_err(|e| command_error(&args, e))?;
+    Ok(ztag_record_iter(&out)
+        .filter(|record| {
+            let head_action = ztag_field(record, "headAction");
+            head_action.is_some() && !is_delete_action(head_action)
+        })
+        .filter_map(|record| ztag_field(&record, "depotFile").map(str::to_owned))
+        .collect())
 }
 
 pub fn list_shelf(p4: &impl P4Runner, change: u32) -> Result<Vec<P4ShelvedFile>, String> {
@@ -1560,6 +1572,37 @@ mod tests {
                         ... fileSize big\n";
         assert!(parse_fstat_digests(bad_size).is_err());
         assert!(parse_fstat_digests("... headAction edit\n... headRev 1\n").is_err());
+    }
+
+    #[test]
+    fn existing_depot_files_leave_out_deleted_heads_and_files_only_opened_for_add() {
+        let p4 = FakeP4::new(|_: &[&str]| Ok(FSTAT.to_string()));
+        assert_eq!(
+            existing_depot_files(&p4, "//depot/main/*@12"),
+            Ok(vec![
+                "//depot/main/a b.txt".to_string(),
+                "//depot/main/opened_for_delete.txt".to_string(),
+                "//depot/main/archived.bin".to_string(),
+            ])
+        );
+        assert_eq!(
+            p4.calls(),
+            vec![args(&[
+                "-ztag",
+                "fstat",
+                "-T",
+                "depotFile,headAction",
+                "//depot/main/*@12"
+            ])]
+        );
+
+        let p4 = FakeP4::new(|_: &[&str]| Ok(String::new()));
+        assert_eq!(existing_depot_files(&p4, "//depot/main/x.*"), Ok(vec![]));
+
+        let p4 = FakeP4::new(|_: &[&str]| Err("Connect to server failed".to_string()));
+        let err = existing_depot_files(&p4, "//depot/main/x.*").unwrap_err();
+        assert!(err.contains("Connect to server failed"), "{err}");
+        assert!(err.contains("//depot/main/x.*"), "{err}");
     }
 
     const SHELF: &str = "... change 1234\n\

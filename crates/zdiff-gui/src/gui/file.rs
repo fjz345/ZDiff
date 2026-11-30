@@ -310,6 +310,8 @@ pub struct FileProcessor {
     kind: Option<(UniversalPath, SideKind)>,
     #[serde(skip)]
     load_held: bool,
+    #[serde(skip)]
+    picked: Option<UniversalPath>,
 }
 
 impl Default for FileProcessor {
@@ -329,6 +331,7 @@ impl Default for FileProcessor {
             load_cache: default_load_cache(),
             kind: None,
             load_held: false,
+            picked: None,
         }
     }
 }
@@ -350,8 +353,14 @@ impl FileProcessor {
 
     pub fn poll_path_channel(&mut self) {
         while let Ok(path) = self.channel.1.try_recv() {
+            self.picked = Some(path.clone());
             self.set_path(path);
         }
+    }
+
+    pub fn take_picked(&mut self) -> Option<UniversalPath> {
+        self.poll_path_channel();
+        self.picked.take()
     }
 
     pub fn get_path(&mut self) -> UniversalPath {

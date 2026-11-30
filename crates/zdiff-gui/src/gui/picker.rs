@@ -1,16 +1,28 @@
+#[cfg(not(windows))]
+use std::path::{Path, PathBuf};
+
+#[cfg(not(windows))]
+fn dialog_in(start_dir: Option<&Path>) -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new();
+    match start_dir.filter(|dir| dir.is_dir()) {
+        Some(dir) => dialog.set_directory(dir),
+        None => dialog,
+    }
+}
+
 #[cfg(target_os = "macos")]
-pub fn pick_file_or_folder() -> Option<std::path::PathBuf> {
-    rfd::FileDialog::new().pick_file_or_folder()
+pub fn pick_file_or_folder(start_dir: Option<&Path>) -> Option<PathBuf> {
+    dialog_in(start_dir).pick_file_or_folder()
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn pick_file_or_folder() -> Option<std::path::PathBuf> {
-    rfd::FileDialog::new().pick_file()
+pub fn pick_file_or_folder(start_dir: Option<&Path>) -> Option<PathBuf> {
+    dialog_in(start_dir).pick_file()
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn pick_folder() -> Option<std::path::PathBuf> {
-    rfd::FileDialog::new().pick_folder()
+pub fn pick_folder(start_dir: Option<&Path>) -> Option<PathBuf> {
+    dialog_in(start_dir).pick_folder()
 }
 
 #[cfg(windows)]
@@ -18,28 +30,34 @@ pub use windows_dialog::pick_file_or_folder;
 
 #[cfg(windows)]
 mod windows_dialog {
-    use std::{cell::Cell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+    use std::{
+        cell::Cell,
+        ffi::OsString,
+        os::windows::ffi::OsStringExt,
+        path::{Path, PathBuf},
+    };
     use windows::{
         Win32::{
             Foundation::{ERROR_CANCELLED, S_OK},
             System::Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
             },
             UI::Shell::{
                 FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE, FDEOR_DEFAULT, FDESVR_DEFAULT,
                 FOS_FORCEFILESYSTEM, FileOpenDialog, IFileDialog, IFileDialogControlEvents,
                 IFileDialogControlEvents_Impl, IFileDialogCustomize, IFileDialogEvents,
-                IFileDialogEvents_Impl, IFileOpenDialog, IShellItem, SIGDN_FILESYSPATH,
+                IFileDialogEvents_Impl, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+                SIGDN_FILESYSPATH,
             },
         },
-        core::{BOOL, ComObject, HRESULT, Interface, Ref, Result, implement, w},
+        core::{BOOL, ComObject, HRESULT, HSTRING, Interface, Ref, Result, implement, w},
     };
 
     const SELECT_FOLDER_BUTTON: u32 = 1;
 
-    pub fn pick_file_or_folder() -> Option<PathBuf> {
-        match show_dialog() {
+    pub fn pick_file_or_folder(start_dir: Option<&Path>) -> Option<PathBuf> {
+        match show_dialog(start_dir) {
             Ok(picked) => picked,
             Err(err) => {
                 log::error!("File picker failed: {err}");
@@ -56,12 +74,15 @@ mod windows_dialog {
         }
     }
 
-    fn show_dialog() -> Result<Option<PathBuf>> {
+    fn show_dialog(start_dir: Option<&Path>) -> Result<Option<PathBuf>> {
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
         let _apartment = ComApartment;
         let dialog: IFileOpenDialog =
             unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)? };
         unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM)? };
+        if let Some(dir) = start_dir.filter(|dir| dir.is_dir()) {
+            start_in(&dialog, dir);
+        }
         let customize: IFileDialogCustomize = dialog.cast()?;
         unsafe {
             customize.AddPushButton(SELECT_FOLDER_BUTTON, w!("Select folder"))?;
@@ -78,6 +99,16 @@ mod windows_dialog {
             Ok(()) => file_system_path(&unsafe { dialog.GetResult()? }).map(Some),
             Err(err) if err.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
             Err(err) => Err(err),
+        }
+    }
+
+    // SetDefaultFolder would lose to the folder the shell remembers for this exe.
+    fn start_in(dialog: &IFileDialog, dir: &Path) {
+        let folder = unsafe {
+            SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None::<&IBindCtx>)
+        };
+        if let Err(err) = folder.and_then(|folder| unsafe { dialog.SetFolder(&folder) }) {
+            log::warn!("File picker can't start in {}: {err}", dir.display());
         }
     }
 

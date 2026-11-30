@@ -58,6 +58,7 @@ pub enum FileAction {
     /// Target becomes the local file of the source depot file.
     DiffLocalFile,
     DiffShelfBase,
+    SwitchHeaderSource,
     SwapSides,
     IgnoreWhitespace,
     IgnoreComments,
@@ -103,6 +104,7 @@ impl Action for FileAction {
             Self::Redo,
             Self::DiffLocalFile,
             Self::DiffShelfBase,
+            Self::SwitchHeaderSource,
             Self::SwapSides,
             Self::IgnoreWhitespace,
             Self::IgnoreComments,
@@ -148,6 +150,7 @@ impl Action for FileAction {
             Self::Redo => "redo_revert",
             Self::DiffLocalFile => "diff_local_file",
             Self::DiffShelfBase => "diff_shelf_base",
+            Self::SwitchHeaderSource => "switch_header_source",
             Self::SwapSides => "swap_sides",
             Self::IgnoreWhitespace => "ignore_whitespace",
             Self::IgnoreComments => "ignore_comments",
@@ -193,6 +196,7 @@ impl Action for FileAction {
             Self::Redo => "Redo",
             Self::DiffLocalFile => "Diff Left Against Local File",
             Self::DiffShelfBase => "Diff Shelved File Against Its Base Revision",
+            Self::SwitchHeaderSource => "Switch Header/Source",
             Self::SwapSides => "Swap Sides",
             Self::IgnoreWhitespace => "Ignore Whitespace",
             Self::IgnoreComments => "Ignore Comments",
@@ -317,6 +321,10 @@ impl Action for FileAction {
             Self::DiffShelfBase => &[Shortcut::Key {
                 key: Key::B,
                 modifiers: CTRL,
+            }],
+            Self::SwitchHeaderSource => &[Shortcut::Key {
+                key: Key::O,
+                modifiers: Modifiers::ALT,
             }],
             Self::SaveMerge => &[Shortcut::Key {
                 key: Key::S,
@@ -937,6 +945,7 @@ mod tests {
                 FileAction::MoreContextRows,
             ),
             (press(Key::A, Modifiers::ALT), FileAction::ToggleAllOptions),
+            (press(Key::O, Modifiers::ALT), FileAction::SwitchHeaderSource),
         ];
         for (event, action) in expected {
             assert_eq!(
@@ -1030,6 +1039,7 @@ mod tests {
             ];
             let new_actions = [
                 FileAction::DiffShelfBase,
+                FileAction::SwitchHeaderSource,
                 FileAction::SwapSides,
                 FileAction::IgnoreWhitespace,
                 FileAction::IgnoreComments,

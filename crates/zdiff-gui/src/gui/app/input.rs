@@ -1,5 +1,6 @@
 use super::{
     ZApp,
+    counterpart::run_switch_header_source,
     launch::{toggle_all_options, toggle_option},
     quickdiff::{
         LocalFileRefusal, apply_quick_diff, diff_against_local_file, run_diff_against_shelf_base,
@@ -48,6 +49,7 @@ impl ZApp {
         let mut history_step = None;
         let mut diff_local_file = false;
         let mut diff_shelf_base = false;
+        let mut switch_header_source = false;
         let mut tab_pressed = false;
         let mut esc_pressed = false;
         let mut save_merge = false;
@@ -95,12 +97,16 @@ impl ZApp {
                     }
                     log::info!("Action triggered: {}", action.label());
                     match action {
-                        FileAction::OpenFileSource => {
-                            Self::open_file_picker(app_state_ctx.file_1.get_tx(), ctx.clone())
-                        }
-                        FileAction::OpenFileTarget => {
-                            Self::open_file_picker(app_state_ctx.file_2.get_tx(), ctx.clone())
-                        }
+                        FileAction::OpenFileSource => Self::open_file_picker(
+                            app_state_ctx.file_1.get_tx(),
+                            app_state_ctx.pick_dir.as_deref(),
+                            ctx.clone(),
+                        ),
+                        FileAction::OpenFileTarget => Self::open_file_picker(
+                            app_state_ctx.file_2.get_tx(),
+                            app_state_ctx.pick_dir.as_deref(),
+                            ctx.clone(),
+                        ),
                         FileAction::RefreshDiff => {
                             app_state_ctx.diff_processor.reset_ctx();
                             Self::refresh_file_contents(
@@ -208,6 +214,7 @@ impl ZApp {
                         FileAction::Redo => history_step = Some(HistoryStep::Redo),
                         FileAction::DiffLocalFile => diff_local_file = true,
                         FileAction::DiffShelfBase => diff_shelf_base = true,
+                        FileAction::SwitchHeaderSource => switch_header_source = true,
                         FileAction::SwapSides => {
                             app_state_ctx.sides_swapped = !app_state_ctx.sides_swapped
                         }
@@ -338,6 +345,9 @@ impl ZApp {
         }
         if diff_shelf_base {
             run_diff_against_shelf_base(&mut app_state_ctx.file_1, &mut app_state_ctx.file_2);
+        }
+        if switch_header_source {
+            run_switch_header_source(&mut app_state_ctx.file_1, &mut app_state_ctx.file_2);
         }
 
         if user_quit {
