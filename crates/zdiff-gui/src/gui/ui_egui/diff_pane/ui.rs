@@ -111,6 +111,20 @@ impl FileDiffPane {
         } else {
             toolbar(ui, |ui| {
                 toolbar_group(ui, |ui| {
+                    let switch_hint = action_hint(FileAction::SwitchHeaderSource);
+                    let switch = egui::Button::new(egui::RichText::new("h/c").monospace().strong())
+                        .min_size(TOGGLE_BUTTON_SIZE);
+                    if ui
+                        .add_enabled(ctx.header_source_refusal.is_none(), switch)
+                        .on_hover_text(&switch_hint)
+                        .on_disabled_hover_text(format!(
+                            "{switch_hint}\n{}",
+                            ctx.header_source_refusal.unwrap_or_default()
+                        ))
+                        .clicked()
+                    {
+                        *ctx.header_source_request = true;
+                    }
                     viewer_override_combo(ui, ctx.viewer_override, ctx.viewer_fallback);
                     if let Some(settings) = ctx.hex_mode.as_deref_mut() {
                         hex_mode_ui(ui, settings);

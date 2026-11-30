@@ -1,4 +1,6 @@
-use super::{ZApp, quickdiff::run_diff_against_shelf_base};
+use super::{
+    ZApp, counterpart::run_switch_header_source, quickdiff::run_diff_against_shelf_base,
+};
 use eframe::egui::{self, containers::menu::MenuConfig};
 use zcommon_ui::common::{section_heading, show_custom_popup, show_settings_window};
 use zcommon_ui::frame_stats;
@@ -136,6 +138,16 @@ impl ZApp {
                             .clicked()
                             {
                                 run_diff_against_shelf_base(file_1, file_2);
+                            }
+                            if menu_item(
+                                ui,
+                                "Switch Header/Source",
+                                keymap,
+                                FileAction::SwitchHeaderSource,
+                            )
+                            .clicked()
+                            {
+                                run_switch_header_source(file_1, file_2);
                             }
                         });
                         if folders {

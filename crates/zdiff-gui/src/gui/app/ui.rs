@@ -1,5 +1,7 @@
 use super::{
-    ZApp, folder_mode,
+    ZApp,
+    counterpart::run_switch_header_source,
+    folder_mode,
     launch::toggle_all_options,
     menu::MenuCtx,
     nav::{back_to_previous_revision, previous_revision},
@@ -79,6 +81,7 @@ impl ZApp {
                 viewers,
                 viewer_override,
                 viewer_fallback,
+                header_source_check,
                 kinds,
                 ffmpeg,
                 pdb_options,
@@ -359,6 +362,8 @@ impl ZApp {
                     revert_request: &mut None,
                     block_toggle_request: &mut block_toggle_request,
                     open_pair_request: &mut open_pair_request,
+                    header_source_refusal: header_source_check.refusal(),
+                    header_source_request: &mut false,
                     scope_breadcrumb: *scope_breadcrumb,
                     scope_block_headers: *scope_block_headers,
                     revert_buttons: *revert_buttons,
@@ -479,6 +484,9 @@ impl ZApp {
             if let Some([left, right]) = behavior.ctx_file_diff.open_pair_request.take() {
                 app_ctx.file_1.restore_path(left, None);
                 app_ctx.file_2.restore_path(right, None);
+            }
+            if *behavior.ctx_file_diff.header_source_request {
+                run_switch_header_source(&mut app_ctx.file_1, &mut app_ctx.file_2);
             }
             match behavior.ctx_file_diff.back_to_previous_request.take() {
                 Some(ActiveSide::Left) => {

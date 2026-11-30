@@ -8,7 +8,7 @@ use zdiff::{
     diff_builder::DiffBuilderOptions, myers::MyersDiffAlgorithm, universal_path::UniversalPath,
 };
 
-use super::{folder_mode::folder_key, nav::NavHistory};
+use super::{counterpart::HeaderSourceCheck, folder_mode::folder_key, nav::NavHistory};
 use crate::{
     diff_ctx::DiffProcessor,
     file::FileProcessor,
@@ -68,6 +68,8 @@ pub struct AppStateCtx {
     /// The last logged reason the pair isn't in the viewer it asked for.
     #[serde(skip, default)]
     pub viewer_fallback: Option<String>,
+    #[serde(skip, default)]
+    pub header_source_check: HeaderSourceCheck,
     // Pre-shared-table viewer map, kept in the save until migrated into the kind file.
     #[serde(
         default,
@@ -203,6 +205,7 @@ impl Default for AppStateCtx {
             viewers: None,
             viewer_override: Default::default(),
             viewer_fallback: None,
+            header_source_check: Default::default(),
             legacy_extension_map: None,
             kinds: Default::default(),
             ffmpeg: Default::default(),

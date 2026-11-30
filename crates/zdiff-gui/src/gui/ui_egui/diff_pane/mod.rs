@@ -184,6 +184,8 @@ pub struct FileDiffPaneCtx<'a> {
     /// `RowBlock::key` of the block whose button was clicked, and what the button asks for.
     pub block_toggle_request: &'a mut Option<(usize, BlockToggle)>,
     pub open_pair_request: &'a mut Option<[UniversalPath; 2]>,
+    pub header_source_refusal: Option<&'a str>,
+    pub header_source_request: &'a mut bool,
     pub scope_breadcrumb: bool,
     pub scope_block_headers: bool,
     pub revert_buttons: bool,

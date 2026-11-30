@@ -1,3 +1,4 @@
+mod counterpart;
 mod folder_mode;
 mod input;
 mod launch;
@@ -365,6 +366,7 @@ impl eframe::App for ZApp {
                 let path_1 = state.file_1.get_full_path();
                 let path_2 = state.file_2.get_full_path();
                 state.viewer_override.observe_pair(&path_1, &path_2);
+                state.header_source_check.observe_pair(&path_1, &path_2);
                 state.observe_history();
                 fn side(f: &LoadedFile) -> LoadedSide<'_> {
                     LoadedSide {

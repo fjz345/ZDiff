@@ -842,6 +842,55 @@ fn the_shell_scroll_link_drives_the_folder_tree() {
     assert!(left > 0.0 && right == 0.0, "{left} {right}");
 }
 
+fn sources_and_headers(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
+    names
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("// {name}\nint x = 1;\n")).unwrap();
+            path
+        })
+        .collect()
+}
+
+fn locals(paths: [&PathBuf; 2]) -> [UniversalPath; 2] {
+    paths.map(|path| UniversalPath::Local(path.clone()))
+}
+
+#[test]
+fn alt_o_switches_both_sides_to_their_headers_and_undo_and_redo_step_through_it() {
+    let dir = tempdir().unwrap();
+    let files = sources_and_headers(dir.path(), &["a.cpp", "a.h", "b.cpp", "b.h"]);
+    let (ctx, mut app) = loaded_app(&[files[0].clone(), files[2].clone()], |_| {});
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..egui::Modifiers::NONE
+    };
+
+    run_frame(&ctx, &mut app, SCREEN.x, key_press(egui::Key::O, egui::Modifiers::ALT));
+    assert_eq!(sides(&mut app), locals([&files[1], &files[3]]));
+    run_frame(&ctx, &mut app, SCREEN.x, key_press(egui::Key::Z, ctrl));
+    assert_eq!(sides(&mut app), locals([&files[0], &files[2]]));
+    run_frame(&ctx, &mut app, SCREEN.x, key_press(egui::Key::Y, ctrl));
+    assert_eq!(sides(&mut app), locals([&files[1], &files[3]]));
+}
+
+#[test]
+fn the_toolbar_switch_is_disabled_for_a_pair_checked_without_a_counterpart() {
+    let dir = tempdir().unwrap();
+    let files = sources_and_headers(dir.path(), &["a.cpp", "a.h", "b.cpp", "b.h", "c.cpp"]);
+    let (ctx, mut app) = loaded_app(&[files[0].clone(), files[4].clone()], |_| {});
+    sources_and_headers(dir.path(), &["c.h"]);
+    click_text(&ctx, &mut app, "h/c");
+    assert_eq!(sides(&mut app), locals([&files[0], &files[4]]));
+
+    set_sides(&mut app, [&files[0], &files[2]]);
+    frames_until_the_text_diff_shows(&ctx, &mut app);
+    click_text(&ctx, &mut app, "h/c");
+    assert_eq!(sides(&mut app), locals([&files[1], &files[3]]));
+}
+
 #[test]
 fn the_view_choice_survives_a_restart() {
     let dirs = folder_dirs();
