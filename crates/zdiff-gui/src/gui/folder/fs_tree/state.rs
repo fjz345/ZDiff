@@ -596,7 +596,8 @@ pub(super) fn fold_state(
             (Some(view), Some(id)) => test(view, id),
             _ => false,
         };
-        test_side(views[0], row.diff_state.first()) || test_side(views[1], row.diff_state.second())
+        let right = row.diff_state.second().filter(|_| row.manually_paired_with.is_none());
+        test_side(views[0], row.diff_state.first()) || test_side(views[1], right)
     };
     // Flat mode has no hierarchy to fold, so the views' collapse state doesn't apply.
     let hidden = row.rel_path.is_empty()
@@ -855,9 +856,12 @@ pub fn apply_blueprint_results(
         }
     }
     for row in rows {
-        for &(side, blueprint) in by_rel_path.get(&row.rel_path).into_iter().flatten() {
-            if row.file_kinds[side] == Some(FileKind::UnrealAsset) {
-                row.blueprints[side] = blueprint;
+        for side in 0..2 {
+            let found = by_rel_path.get(row.side_rel_path(side)).into_iter().flatten();
+            for &(found_side, blueprint) in found {
+                if found_side == side && row.file_kinds[side] == Some(FileKind::UnrealAsset) {
+                    row.blueprints[side] = blueprint;
+                }
             }
         }
     }

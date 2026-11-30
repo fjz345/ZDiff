@@ -802,6 +802,44 @@ fn a_pairing_of_anything_but_two_one_sided_files_is_ignored() {
     }
 }
 
+#[test]
+fn a_manual_pair_across_folders_folds_with_the_left_files_folders_only() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (mut left, mut right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let rows = build_paired(&left, &right, &[["x/c.txt", "y/d.txt"]], &PairStates::new());
+    let hidden = |left: &FileSystemView, right: &FileSystemView| {
+        let cursor_rows = two_folder_cursor_rows(Some(left), Some(right), &rows, false);
+        let paired = cursor_rows.iter().find(|row| row.rel_path == "x/c.txt");
+        paired.unwrap().hidden
+    };
+
+    right.toggle_collapse(find_id_by_rel_path(&right.file_system, right_dir.path(), "y"));
+    assert!(!hidden(&left, &right));
+    left.toggle_collapse(find_id_by_rel_path(&left.file_system, left_dir.path(), "x"));
+    assert!(hidden(&left, &right));
+}
+
+#[test]
+fn blueprint_results_reach_each_side_of_a_manual_pair_by_its_own_path() {
+    let (left_dir, right_dir) = (tempdir().unwrap(), tempdir().unwrap());
+    write_files(left_dir.path(), &[("a.uasset", "a")]);
+    write_files(right_dir.path(), &[("b.uasset", "b")]);
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let pairs = [["a.uasset", "b.uasset"]];
+    let mut rows = build_paired(&left, &right, &pairs, &PairStates::new());
+
+    apply_blueprint_results(
+        &mut rows,
+        [Some(left_dir.path()), Some(right_dir.path())],
+        &[(right_dir.path().join("b.uasset"), true)],
+    );
+
+    assert_eq!(
+        blueprint_columns(&rows),
+        [("", [false, false]), ("a.uasset", [false, true])]
+    );
+}
+
 fn blacklist(text: &str) -> PathFilter {
     PathFilter {
         blacklist: PatternList::new(text),
@@ -2248,6 +2286,25 @@ fn opening_a_file_alone_puts_it_on_its_side_and_only_zdiff_opens_a_revision() {
     assert_eq!(left_else_right(row("left_only.txt")), 0);
     assert_eq!(left_else_right(row("right_only.txt")), 1);
     assert_eq!(left_else_right(row("b.txt")), 0);
+}
+
+#[test]
+fn opening_a_file_alone_opens_nothing_on_the_side_where_the_row_is_a_folder() {
+    let (left_dir, right_dir) = (tempdir().unwrap(), tempdir().unwrap());
+    write_files(left_dir.path(), &[("x", "")]);
+    write_files(right_dir.path(), &[("x/inner.txt", "")]);
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let rows = build_from_states(&left, &right, &PairStates::new(), &PathFilter::default());
+    let x = rows.iter().find(|row| row.rel_path == "x").unwrap();
+    let views = [Some(&left), Some(&right)];
+    let zdiff = OpenFileSettings::default();
+
+    assert_eq!(open_row_file(views, x, 1, &zdiff), None);
+    let left_file = UniversalPath::Local(left_dir.path().join("x"));
+    assert_eq!(
+        open_row_file(views, x, 0, &zdiff),
+        in_app_open([left_file, UniversalPath::default()])
+    );
 }
 
 #[test]

@@ -152,6 +152,10 @@ pub(super) fn open_row_file(
         return None;
     };
     let model = &view.file_system;
+    if model.get_node(id).is_some_and(|node| node.is_dir()) {
+        log::info!("nothing to open, {} is a folder on that side", entry.rel_path);
+        return None;
+    }
     let (content, path) = (model.content().clone(), model.path(id));
     let mut message = ToolMessage::default();
     let launched = if let Some(reason) = settings.blocked(&content) {
