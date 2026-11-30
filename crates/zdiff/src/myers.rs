@@ -658,7 +658,9 @@ where
     let mut hunks = Vec::new();
     let (mut x, mut y) = (0, 0);
     let mut open: Option<(usize, usize)> = None;
-    for step in path_steps(&path).into_iter().chain([Step::Equal]) {
+    let mut steps = path_steps(&path);
+    join_runs_to_opposite_edits(&mut steps, &source_ids, &target_ids);
+    for step in steps.into_iter().chain([Step::Equal]) {
         if step != Step::Equal {
             open.get_or_insert((x, y));
         } else if let Some((x0, y0)) = open.take() {
@@ -676,6 +678,64 @@ where
         }
     }
     Some(hunks)
+}
+
+/// Slides each pure insert or delete run of lines across identical lines, at the same cost, to
+/// an adjacent edit of the other kind, so the two form one hunk. Runs with none stay put.
+fn join_runs_to_opposite_edits(steps: &mut [Step], source_ids: &[u32], target_ids: &[u32]) {
+    let (mut x, mut y) = (0, 0);
+    let mut i = 0;
+    while i < steps.len() {
+        if steps[i] == Step::Equal {
+            (x, y) = (x + 1, y + 1);
+            i += 1;
+            continue;
+        }
+        let end = i + steps[i..].iter().take_while(|s| **s != Step::Equal).count();
+        let deletes = steps[i..end].iter().filter(|s| **s == Step::Delete).count();
+        let (n, inserts) = (end - i, end - i - deletes);
+        if deletes != 0 && inserts != 0 {
+            (x, y) = (x + deletes, y + inserts);
+            i = end;
+            continue;
+        }
+        let edit = steps[i];
+        let (ids, at, opposite) = match edit {
+            Step::Insert => (target_ids, y, Step::Delete),
+            _ => (source_ids, x, Step::Insert),
+        };
+        let forward = (0..)
+            .take_while(|&j| {
+                steps.get(end + j) == Some(&Step::Equal) && ids[at + j] == ids[at + n + j]
+            })
+            .count();
+        let backward = (1..=i)
+            .take_while(|&j| steps[i - j] == Step::Equal && ids[at - j] == ids[at + n - j])
+            .count();
+        let in_block = |s: &&Step| **s != Step::Equal;
+        let opposite_after = steps[end + forward..]
+            .iter()
+            .take_while(in_block)
+            .any(|s| *s == opposite);
+        let opposite_before = steps[..i - backward]
+            .iter()
+            .rev()
+            .take_while(in_block)
+            .any(|s| *s == opposite);
+        if opposite_after {
+            steps[i..i + forward].fill(Step::Equal);
+            steps[i + forward..end + forward].fill(edit);
+            (x, y) = (x + forward, y + forward);
+            i += forward;
+            continue;
+        }
+        if opposite_before {
+            steps[i - backward..end - backward].fill(edit);
+            steps[end - backward..end].fill(Step::Equal);
+        }
+        (x, y) = (x + deletes, y + inserts);
+        i = end;
+    }
 }
 
 /// Token phase: Myers over each hunk's tokens, Equal for every token outside the hunks.
