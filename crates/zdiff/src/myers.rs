@@ -763,18 +763,129 @@ where
             if s.is_empty() || t.is_empty() {
                 return Some(replace_path(s.len(), t.len()));
             }
-            let local = raw_diff_path(algorithm, s, t, &cmp, cancel_flag.clone())?;
-            if cancel_flag.load(Ordering::Relaxed) {
-                return None;
+            match surplus_ignored_lines(hunk, s, t, ignore) {
+                Some(aside) => token_path_around(algorithm, s, t, aside, &cmp, cancel_flag.clone()),
+                None => token_path(algorithm, s, t, &cmp, cancel_flag.clone()),
             }
-            let is_line_end = |t: &T| t.as_ref().kind == TokenKind::Newline;
-            Some(align_runs_to_line_ends(&local, s, t, &cmp, is_line_end))
         })
         .collect();
     let mut locals = locals.into_iter();
     hunks_to_path(source, target, hunks, &cmp, ignore, &cancel_flag, |_| {
         locals.next().expect("one local path per hunk")
     })
+}
+
+fn token_path<T, F>(
+    algorithm: MyersDiffAlgorithm,
+    s: &[T],
+    t: &[T],
+    cmp: &F,
+    cancel_flag: Arc<AtomicBool>,
+) -> Option<MyersPath>
+where
+    T: RawTokenTrait,
+    F: Fn(&T, &T) -> bool + Sync,
+{
+    let local = raw_diff_path(algorithm, s, t, cmp, cancel_flag.clone())?;
+    if cancel_flag.load(Ordering::Relaxed) {
+        return None;
+    }
+    let is_line_end = |t: &T| t.as_ref().kind == TokenKind::Newline;
+    Some(align_runs_to_line_ends(&local, s, t, cmp, is_line_end))
+}
+
+/// A hunk side's fully ignored lines, when only that side has any and it keeps a line with a key:
+/// token Myers would pair their line breaks with the other side's changed lines.
+fn surplus_ignored_lines<T: RawTokenTrait>(
+    hunk: &LineHunk,
+    s: &[T],
+    t: &[T],
+    ignore: &IgnoreMask,
+) -> Option<(Side, Vec<Range<usize>>)> {
+    if ignore.is_empty() {
+        return None;
+    }
+    let ignored_lines = |tokens: &[T], mask: &[bool]| {
+        let lines = split_lines(tokens);
+        let total = lines.len();
+        let ignored: Vec<Range<usize>> = lines
+            .into_iter()
+            .filter(|line| mask[line.clone()].iter().all(|&flag| flag))
+            .collect();
+        let keeps_key = ignored.len() < total;
+        (ignored, keeps_key)
+    };
+    let (source_lines, source_keeps_key) = ignored_lines(s, &ignore.source[hunk.source.clone()]);
+    let (target_lines, target_keeps_key) = ignored_lines(t, &ignore.target[hunk.target.clone()]);
+    match (source_lines.is_empty(), target_lines.is_empty()) {
+        (false, true) if source_keeps_key => Some((Side::Source, source_lines)),
+        (true, false) if target_keeps_key => Some((Side::Target, target_lines)),
+        _ => None,
+    }
+}
+
+/// The token path without the `aside` lines, which are then deleted or inserted whole where the
+/// path reaches them.
+fn token_path_around<T, F>(
+    algorithm: MyersDiffAlgorithm,
+    s: &[T],
+    t: &[T],
+    (side, aside): (Side, Vec<Range<usize>>),
+    cmp: &F,
+    cancel_flag: Arc<AtomicBool>,
+) -> Option<MyersPath>
+where
+    T: RawTokenTrait,
+    F: Fn(&T, &T) -> bool + Sync,
+{
+    let without_aside = |tokens: &[T]| -> Vec<T> {
+        let mut kept = Vec::with_capacity(tokens.len());
+        let mut from = 0;
+        for line in &aside {
+            kept.extend_from_slice(&tokens[from..line.start]);
+            from = line.end;
+        }
+        kept.extend_from_slice(&tokens[from..]);
+        kept
+    };
+    let local = match side {
+        Side::Source => token_path(algorithm, &without_aside(s), t, cmp, cancel_flag)?,
+        Side::Target => token_path(algorithm, s, &without_aside(t), cmp, cancel_flag)?,
+    };
+
+    let mut path = Vec::with_capacity(s.len() + t.len() + 1);
+    path.push((0, 0));
+    let (mut x, mut y) = (0, 0);
+    let mut aside = aside.iter().peekable();
+    let mut push_aside = |path: &mut MyersPath, (mut x, mut y): (usize, usize)| {
+        let at = |x, y| if side == Side::Source { x } else { y };
+        while let Some(line) = aside.next_if(|line| line.start == at(x, y)) {
+            let edits = line.start + 1..=line.end;
+            match side {
+                Side::Source => {
+                    path.extend(edits.map(|i| (i as i32, y as i32)));
+                    x = line.end;
+                }
+                Side::Target => {
+                    path.extend(edits.map(|j| (x as i32, j as i32)));
+                    y = line.end;
+                }
+            }
+        }
+        (x, y)
+    };
+    for step in path_steps(&local) {
+        (x, y) = push_aside(&mut path, (x, y));
+        match step {
+            Step::Equal => (x, y) = (x + 1, y + 1),
+            Step::Delete => x += 1,
+            Step::Insert => y += 1,
+        }
+        path.push((x as i32, y as i32));
+    }
+    (x, y) = push_aside(&mut path, (x, y));
+    assert_eq!((x, y), (s.len(), t.len()), "the path covers the hunk");
+    Some(path)
 }
 
 /// Concatenates each hunk's local path, offset to the hunk, with the equal lines between hunks.

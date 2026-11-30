@@ -1241,6 +1241,71 @@ mod tests {
                 }
             }
         }
+
+        #[test]
+        fn a_changed_line_pairs_with_its_counterpart_not_a_surplus_fully_ignored_line() {
+            let target = "x();\n// c\nbar\ny();\n";
+            let cases = [
+                (
+                    "x();\n// a\nfoo\n// b\ny();\n",
+                    target,
+                    vec![vec![(1, 1), (2, 2), (3, 3), (4, -1), (5, 4)]],
+                ),
+                (
+                    "x();\n// a\n// b\nfoo\ny();\n",
+                    target,
+                    vec![
+                        vec![(1, 1), (2, 2), (3, -1), (4, 3), (5, 4)],
+                        vec![(1, 1), (2, -1), (3, 2), (4, 3), (5, 4)],
+                    ],
+                ),
+                (
+                    "x();\nfoo1();\n// b\nfoo2();\ny();\n",
+                    "x();\nbar1();\nbar2();\ny();\n",
+                    vec![vec![(1, 1), (2, 2), (3, -1), (4, 3), (5, 4)]],
+                ),
+            ];
+            let line_num = |content: &LineContent| match content {
+                LineContent::Code { line_num, .. } => *line_num,
+                _ => -1,
+            };
+            let mirrored = cases.iter().map(|(s1, s2, accepted)| {
+                let swapped = accepted
+                    .iter()
+                    .map(|rows| rows.iter().map(|&(l, r)| (r, l)).collect())
+                    .collect();
+                (*s2, *s1, swapped)
+            });
+            let both_ways = cases.iter().cloned().chain(mirrored);
+            let mut failures = Vec::new();
+            for (s1, s2, accepted) in both_ways {
+                for algorithm in ALGORITHMS {
+                    for ghost_rows in [false, true] {
+                        let options = DiffBuilderOptions {
+                            ignore: IgnoreOptions {
+                                whitespace: true,
+                                patterns: IgnorePatterns::new("//.*"),
+                                ..Default::default()
+                            },
+                            ghost_rows,
+                            ..Default::default()
+                        };
+                        let h = harness_with(algorithm, s1, s2, options);
+                        let rows: Vec<(i32, i32)> = h
+                            .rows()
+                            .iter()
+                            .map(|row| (line_num(&row.left), line_num(&row.right)))
+                            .collect();
+                        if !accepted.contains(&rows) {
+                            failures.push(format!(
+                                "{s1:?} vs {s2:?}, {algorithm:?}, ghosts {ghost_rows}: {rows:?}"
+                            ));
+                        }
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "{failures:#?}");
+        }
     }
 }
 
