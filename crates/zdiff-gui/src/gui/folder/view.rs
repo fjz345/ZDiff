@@ -462,6 +462,8 @@ impl FolderState {
     fn refresh(&mut self) {
         // Cached results trust the path, size and mtime, which an edit can keep: read files again.
         self.tree_compare.forget_results();
+        self.blueprint_detector = BlueprintDetector::default();
+        self.blueprint_results.clear();
         self.hash_service.clear();
         self.conflict_map.clear();
         self.conflict_map_resolved.clear();
@@ -1360,7 +1362,7 @@ impl FolderPanes {
 #[cfg(test)]
 mod tests {
     use super::{
-        FolderPanes, FolderState, FolderView, ScanAction,
+        BLUEPRINT_APPLY_INTERVAL, FolderPanes, FolderState, FolderView, ScanAction,
         SCAN_CANCELLED, discard_stale_rows, finish_side_scan, root_of_side, scan_action,
         scan_progress_text, update_side_scan,
     };
@@ -2936,7 +2938,7 @@ mod tests {
             .clone()
     }
 
-    fn edit_keeping_size_and_mtime(path: &Path, contents: &str) {
+    fn edit_keeping_size_and_mtime(path: &Path, contents: impl AsRef<[u8]>) {
         let modified = fs::metadata(path).unwrap().modified().unwrap();
         fs::write(path, contents).unwrap();
         fs::File::options()
@@ -3025,6 +3027,48 @@ mod tests {
 
         assert!(state.conflict_map.is_empty());
         assert!(state.conflict_map_resolved.is_empty());
+    }
+
+    fn finish_blueprints(state: &mut FolderState) {
+        state.build_two_folder_diff_rows_if_stale();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut now = Instant::now();
+        while state.poll_blueprints_pending(now) {
+            assert!(Instant::now() < deadline, "the blueprint checks did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+            now += BLUEPRINT_APPLY_INTERVAL;
+        }
+    }
+
+    fn blueprints(state: &FolderState, rel_path: &str) -> [bool; 2] {
+        let rows = state.two_folder_diff_visible_rows.as_ref().unwrap();
+        rows.iter()
+            .find(|row| row.rel_path == rel_path)
+            .unwrap()
+            .blueprints
+    }
+
+    #[test]
+    fn refresh_checks_again_a_blueprint_edited_without_a_new_size_or_mtime() {
+        const BLUEPRINT: &[u8] =
+            include_bytes!("../../../../zdiff-folder/fixtures/uasset/BP_Castle.uasset");
+        const TEXTURE: &[u8] =
+            include_bytes!("../../../../zdiff-folder/fixtures/uasset/MiddleGradient.uasset");
+        let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+        let asset = left.path().join("a.uasset");
+        fs::write(&asset, BLUEPRINT).unwrap();
+        let mut state = loaded(left.path(), right.path());
+        finish_blueprints(&mut state);
+        assert_eq!(blueprints(&state, "a.uasset"), [true, false]);
+        let mut texture = TEXTURE.to_vec();
+        texture.resize(BLUEPRINT.len(), 0);
+        edit_keeping_size_and_mtime(&asset, texture);
+
+        state.refresh();
+        finish_scans(&mut state);
+        finish_blueprints(&mut state);
+
+        assert_eq!(blueprints(&state, "a.uasset"), [false, false]);
     }
 
     const FRAME_AT_60_HZ: Duration = Duration::from_micros(16_667);

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -83,13 +83,19 @@ impl HashesReader {
 #[derive(Debug)]
 pub struct HashService {
     hashes: Arc<RwLock<HashMap<PathBuf, Option<Blake3Hash>>>>,
-    tx: Sender<PathBuf>,
-    rx: Arc<Mutex<Receiver<PathBuf>>>,
+    tx: Sender<(PathBuf, u64)>,
+    rx: Arc<Mutex<Receiver<(PathBuf, u64)>>>,
     queued: Arc<AtomicUsize>,
     in_progress: Arc<AtomicUsize>,
     draining: Arc<AtomicUsize>,
+    clears: Arc<AtomicU64>,
     workers: Vec<WorkerHandle>,
+    #[cfg(test)]
+    hashed_gate: Option<HashedGate>,
 }
+
+#[cfg(test)]
+type HashedGate = Arc<(Sender<()>, Mutex<Receiver<()>>)>;
 
 #[derive(Debug)]
 struct WorkerHandle {
@@ -105,7 +111,7 @@ impl Default for HashService {
 
 impl HashService {
     pub fn new(worker_count: usize) -> Self {
-        let (tx, rx) = mpsc::channel::<PathBuf>();
+        let (tx, rx) = mpsc::channel::<(PathBuf, u64)>();
         let rx = Arc::new(Mutex::new(rx));
 
         let hashes = Arc::new(RwLock::new(HashMap::new()));
@@ -118,7 +124,10 @@ impl HashService {
             queued: Arc::new(AtomicUsize::new(0)),
             in_progress,
             draining: Arc::new(AtomicUsize::new(0)),
+            clears: Arc::new(AtomicU64::new(0)),
             workers: Vec::new(),
+            #[cfg(test)]
+            hashed_gate: None,
         };
 
         service.resize_workers(worker_count);
@@ -131,8 +140,11 @@ impl HashService {
         let queued = self.queued.clone();
         let in_progress = self.in_progress.clone();
         let draining = self.draining.clone();
+        let clears = self.clears.clone();
         let stop_flag = Arc::new(AtomicBool::new(false));
         let thread_stop_flag = stop_flag.clone();
+        #[cfg(test)]
+        let hashed_gate = self.hashed_gate.clone();
 
         let handle = thread::spawn(move || {
             log::info!("Worker {id} started");
@@ -156,7 +168,7 @@ impl HashService {
                 };
 
                 match msg {
-                    Ok(path) => {
+                    Ok((path, clears_at_request)) => {
                         in_progress.fetch_add(1, Ordering::SeqCst);
                         queued.fetch_sub(1, Ordering::SeqCst);
                         let hash = match hash_file_mmap(&path) {
@@ -166,7 +178,17 @@ impl HashService {
                                 None
                             }
                         };
-                        hashes.write().unwrap().insert(path, hash);
+                        #[cfg(test)]
+                        if let Some((hashed, resume)) = hashed_gate.as_deref() {
+                            let _ = hashed.send(());
+                            let _ = resume.lock().unwrap().recv();
+                        }
+                        let mut hashes = hashes.write().unwrap();
+                        // clear() counts under this lock: no clear lands between check and insert.
+                        if clears.load(Ordering::SeqCst) == clears_at_request {
+                            hashes.insert(path, hash);
+                        }
+                        drop(hashes);
                         in_progress.fetch_sub(1, Ordering::SeqCst);
                     }
                     Err(RecvTimeoutError::Timeout) => continue,
@@ -216,7 +238,7 @@ impl HashService {
         hashes.insert(path.as_ref().into(), None);
         self.queued.fetch_add(1, Ordering::SeqCst);
         self.tx
-            .send(path.as_ref().into())
+            .send((path.as_ref().into(), self.clears.load(Ordering::SeqCst)))
             .expect("the service holds a receiver");
         true
     }
@@ -229,7 +251,7 @@ impl HashService {
         // Workers wait on rx and std mutexes are unfair: make them back off so this lock is won.
         self.draining.fetch_add(1, Ordering::SeqCst);
         let rx = self.rx.lock().unwrap();
-        while let Ok(path) = rx.try_recv() {
+        while let Ok((path, _)) = rx.try_recv() {
             self.queued.fetch_sub(1, Ordering::SeqCst);
             hashes.remove(&path);
         }
@@ -250,7 +272,9 @@ impl HashService {
 
     pub fn clear(&self) {
         self.cancel();
-        self.hashes.write().unwrap().clear();
+        let mut hashes = self.hashes.write().unwrap();
+        self.clears.fetch_add(1, Ordering::SeqCst);
+        hashes.clear();
     }
 
     pub fn count_threads(&self) -> usize {
@@ -474,6 +498,60 @@ mod tests {
         }
         assert_eq!(service.count_hash_queue(), 0);
         assert_eq!(service.count_active_hashes(), 0);
+    }
+
+    fn service_paused_after_each_hash() -> (HashService, Receiver<()>, Sender<()>) {
+        let (hashed_tx, hashed) = mpsc::channel();
+        let (resume, resume_rx) = mpsc::channel();
+        let mut service = HashService::new(0);
+        service.hashed_gate = Some(Arc::new((hashed_tx, Mutex::new(resume_rx))));
+        service.resize_workers(1);
+        (service, hashed, resume)
+    }
+
+    #[test]
+    fn a_hash_read_before_a_clear_does_not_block_requesting_the_file_again() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "old").unwrap();
+        let (service, hashed, resume) = service_paused_after_each_hash();
+        service.request(&path);
+        hashed.recv().unwrap();
+
+        service.clear();
+        fs::write(&path, "new").unwrap();
+        resume.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while service.count_active_hashes() > 0 {
+            assert!(Instant::now() < deadline, "the hash did not finish");
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(service.request(&path));
+        drop(resume);
+        wait_for_hash(&service, &path);
+        assert_eq!(service.get_hash(&path), Some(hash_contents(b"new")));
+    }
+
+    #[test]
+    fn a_hash_read_before_a_clear_does_not_answer_a_request_after_it() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "old").unwrap();
+        let (service, hashed, resume) = service_paused_after_each_hash();
+        service.request(&path);
+        hashed.recv().unwrap();
+
+        service.clear();
+        fs::write(&path, "new").unwrap();
+        assert!(service.request(&path));
+        resume.send(()).unwrap();
+        hashed.recv().unwrap();
+
+        assert_eq!(service.get_hash(&path), None);
+        drop(resume);
+        wait_for_hash(&service, &path);
+        assert_eq!(service.get_hash(&path), Some(hash_contents(b"new")));
     }
 
     #[test]
