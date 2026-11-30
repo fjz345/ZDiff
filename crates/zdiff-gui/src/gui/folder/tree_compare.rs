@@ -429,6 +429,12 @@ impl TreeCompare {
         }
     }
 
+    pub fn forget_results(&mut self) {
+        self.cache = PairCompareCache::default();
+        self.likeness_cache = LruMap::default();
+        self.job = None;
+    }
+
     pub fn state_of(&self, rel_path: &str, nodes: [&FsNode; 2]) -> Option<PairState> {
         if let Some(state) = self.states.get(rel_path) {
             return Some(*state);

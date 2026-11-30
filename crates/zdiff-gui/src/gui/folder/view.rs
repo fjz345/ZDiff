@@ -424,6 +424,11 @@ impl FolderState {
     }
 
     fn refresh(&mut self) {
+        // Cached results trust the path, size and mtime, which an edit can keep: read files again.
+        self.tree_compare.forget_results();
+        self.hash_service.clear();
+        self.conflict_map.clear();
+        self.conflict_map_resolved.clear();
         // A running scan keeps its flag (ScanAction::Keep), so it would scan again when done.
         for scan in [&mut self.file_system_1_scan, &mut self.file_system_2_scan] {
             if !scan.is_scanning() {
@@ -2676,6 +2681,106 @@ mod tests {
         state.update_scans(&egui::Context::default());
         assert!(!state.file_system_1_scan.is_scanning());
         assert!(!state.file_system_2_scan.is_scanning());
+    }
+
+    fn file_state(state: &FolderState, rel_path: &str) -> DiffState {
+        let rows = state.two_folder_diff_visible_rows.as_ref().unwrap();
+        rows.iter()
+            .find(|row| row.rel_path == rel_path)
+            .unwrap()
+            .diff_state
+            .clone()
+    }
+
+    fn edit_keeping_size_and_mtime(path: &Path, contents: &str) {
+        let modified = fs::metadata(path).unwrap().modified().unwrap();
+        fs::write(path, contents).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+
+    #[test]
+    fn refresh_compares_again_a_file_edited_without_a_new_size_or_mtime() {
+        let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+        for root in [left.path(), right.path()] {
+            fs::write(root.join("a.txt"), "aaaa").unwrap();
+        }
+        let mut state = loaded(left.path(), right.path());
+        finish_compare(&mut state);
+        assert!(matches!(file_state(&state, "a.txt"), DiffState::Same(..)));
+        edit_keeping_size_and_mtime(&right.path().join("a.txt"), "AAAA");
+
+        state.refresh();
+        finish_scans(&mut state);
+        finish_compare(&mut state);
+
+        assert!(matches!(file_state(&state, "a.txt"), DiffState::Different(..)));
+    }
+
+    #[test]
+    fn refresh_drops_a_compare_result_read_before_it() {
+        let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+        for root in [left.path(), right.path()] {
+            fs::write(root.join("a.txt"), "aaaa").unwrap();
+        }
+        let mut state = loaded(left.path(), right.path());
+        state.build_two_folder_diff_rows_if_stale();
+        let (sender, paths) = state.tree_compare.pause(Instant::now());
+        assert_eq!(paths, ["a.txt"]);
+        let read_before_the_edit = PairResult {
+            compare: Some(PairCompare {
+                state: PairState::Same,
+                error: None,
+            }),
+            likeness: None,
+        };
+        sender.send((0, read_before_the_edit)).unwrap();
+        edit_keeping_size_and_mtime(&right.path().join("a.txt"), "AAAA");
+
+        state.refresh();
+        state.update_compare(Instant::now());
+        finish_scans(&mut state);
+        finish_compare(&mut state);
+
+        assert!(matches!(file_state(&state, "a.txt"), DiffState::Different(..)));
+    }
+
+    #[test]
+    fn refresh_lets_the_duplicates_hash_a_hashed_file_again() {
+        let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+        let hashed = left.path().join("a.txt");
+        fs::write(&hashed, "aaaa").unwrap();
+        let mut state = loaded(left.path(), right.path());
+        assert!(state.hash_service.request(&hashed));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.hash_service.get_hash(&hashed).is_none() {
+            assert!(Instant::now() < deadline, "the hash did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        state.refresh();
+
+        assert!(state.hash_service.request(&hashed));
+    }
+
+    #[test]
+    fn refresh_forgets_the_duplicates_and_their_keepers() {
+        let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+        let kept = left.path().join("a.txt");
+        let mut state = loaded(left.path(), right.path());
+        state
+            .conflict_map
+            .insert("hash".into(), vec![kept.clone(), left.path().join("b.txt")]);
+        state.conflict_map_resolved.insert("hash".into(), kept);
+
+        state.refresh();
+
+        assert!(state.conflict_map.is_empty());
+        assert!(state.conflict_map_resolved.is_empty());
     }
 
     const FRAME_AT_60_HZ: Duration = Duration::from_micros(16_667);
