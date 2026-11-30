@@ -427,6 +427,8 @@ impl FolderState {
         // Cached results trust the path, size and mtime, which an edit can keep: read files again.
         self.tree_compare.forget_results();
         self.hash_service.clear();
+        self.conflict_map.clear();
+        self.conflict_map_resolved.clear();
         // A running scan keeps its flag (ScanAction::Keep), so it would scan again when done.
         for scan in [&mut self.file_system_1_scan, &mut self.file_system_2_scan] {
             if !scan.is_scanning() {
@@ -2763,6 +2765,22 @@ mod tests {
         state.refresh();
 
         assert!(state.hash_service.request(&hashed));
+    }
+
+    #[test]
+    fn refresh_forgets_the_duplicates_and_their_keepers() {
+        let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+        let kept = left.path().join("a.txt");
+        let mut state = loaded(left.path(), right.path());
+        state
+            .conflict_map
+            .insert("hash".into(), vec![kept.clone(), left.path().join("b.txt")]);
+        state.conflict_map_resolved.insert("hash".into(), kept);
+
+        state.refresh();
+
+        assert!(state.conflict_map.is_empty());
+        assert!(state.conflict_map_resolved.is_empty());
     }
 
     const FRAME_AT_60_HZ: Duration = Duration::from_micros(16_667);
