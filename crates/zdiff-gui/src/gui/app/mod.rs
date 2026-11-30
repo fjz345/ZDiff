@@ -154,14 +154,15 @@ impl ZApp {
     }
 
     pub(super) fn launch(&mut self, args: Vec<OsString>) {
-        if args.is_empty() {
-            return;
-        }
         let ctx = self
             .state
             .as_mut()
             .expect("State should always be valid at launch")
             .ctx_mut();
+        if args.is_empty() {
+            ctx.restore_last_paths();
+            return;
+        }
         let outcome = apply_launch(
             &mut ctx.file_1,
             &mut ctx.file_2,
@@ -264,6 +265,9 @@ impl eframe::App for ZApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.window_memory.keep_restorable(storage);
+        if let Some(state) = self.state.as_mut() {
+            state.ctx_mut().remember_paths(&std::env::temp_dir());
+        }
         if let Ok(json) = serde_json::to_string(self) {
             storage.set_string(eframe::APP_KEY, json);
             log::debug!("App state saved");
@@ -357,6 +361,7 @@ impl eframe::App for ZApp {
                 state.file_2.set_pdb_options(&state.pdb_options);
                 let loaded_1 = state.file_1.get_loaded_file();
                 let loaded_2 = state.file_2.get_loaded_file();
+                state.remember_pick_dir();
                 let path_1 = state.file_1.get_full_path();
                 let path_2 = state.file_2.get_full_path();
                 state.viewer_override.observe_pair(&path_1, &path_2);

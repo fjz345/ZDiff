@@ -741,6 +741,22 @@ fn a_folder_set_on_a_side_becomes_that_root() {
 }
 
 #[test]
+fn a_pick_arriving_between_frames_moves_the_next_picks_start_folder() {
+    let dir = tempdir().unwrap();
+    let pair = write_pair(dir.path(), "txt", b"left\n", b"right\n");
+    let mut app = ZApp::new();
+    let ctx = egui::Context::default();
+    run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+
+    let picked = app.state.as_mut().unwrap().ctx_mut().file_2.get_tx();
+    picked.send(UniversalPath::from(pair[1].clone())).unwrap();
+    run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+
+    let state = app.state.as_mut().unwrap().ctx_mut();
+    assert_eq!(state.pick_dir.as_deref(), dir.path().to_str());
+}
+
+#[test]
 fn a_folder_pair_paints_one_pair_of_path_bars() {
     let dirs = folder_dirs();
     let (ctx, mut app) = shown_folder_app(&dirs);

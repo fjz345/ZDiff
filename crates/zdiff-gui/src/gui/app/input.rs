@@ -95,12 +95,16 @@ impl ZApp {
                     }
                     log::info!("Action triggered: {}", action.label());
                     match action {
-                        FileAction::OpenFileSource => {
-                            Self::open_file_picker(app_state_ctx.file_1.get_tx(), ctx.clone())
-                        }
-                        FileAction::OpenFileTarget => {
-                            Self::open_file_picker(app_state_ctx.file_2.get_tx(), ctx.clone())
-                        }
+                        FileAction::OpenFileSource => Self::open_file_picker(
+                            app_state_ctx.file_1.get_tx(),
+                            app_state_ctx.pick_dir.as_deref(),
+                            ctx.clone(),
+                        ),
+                        FileAction::OpenFileTarget => Self::open_file_picker(
+                            app_state_ctx.file_2.get_tx(),
+                            app_state_ctx.pick_dir.as_deref(),
+                            ctx.clone(),
+                        ),
                         FileAction::RefreshDiff => {
                             app_state_ctx.diff_processor.reset_ctx();
                             Self::refresh_file_contents(

@@ -1,11 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use zcommon::find::FindQuery;
 use zcommon::presets::UserPresets;
 use zcommon_ui::h_scroll::WheelModifier;
-use zdiff::{diff_builder::DiffBuilderOptions, myers::MyersDiffAlgorithm};
+use zdiff::{
+    diff_builder::DiffBuilderOptions, myers::MyersDiffAlgorithm, universal_path::UniversalPath,
+};
 
-use super::nav::NavHistory;
+use super::{folder_mode::folder_key, nav::NavHistory};
 use crate::{
     diff_ctx::DiffProcessor,
     file::FileProcessor,
@@ -59,7 +62,7 @@ pub struct AppStateCtx {
     /// Resolved each frame from the loaded files; `None` while neither side is loaded.
     #[serde(skip, default)]
     pub viewers: Option<Viewers>,
-    /// Not persisted: paths aren't either, so a restart always opens a new pair.
+    /// Not persisted: a reopened pair starts in the viewer its kinds pick.
     #[serde(skip, default)]
     pub viewer_override: ViewerOverride,
     /// The last logged reason the pair isn't in the viewer it asked for.
@@ -148,6 +151,19 @@ pub struct AppStateCtx {
     pub find_both_panes: bool,
     #[serde(skip)]
     pub find_error: Option<String>,
+
+    #[serde(default = "default_remember_last_paths")]
+    pub remember_last_paths: bool,
+    #[serde(default)]
+    pub last_paths: [String; 2],
+    #[serde(default)]
+    pub last_folders: [bool; 2],
+    #[serde(default)]
+    pub pick_dir: Option<String>,
+}
+
+fn default_remember_last_paths() -> bool {
+    true
 }
 
 fn default_h_scroll_linked() -> bool {
@@ -222,6 +238,10 @@ impl Default for AppStateCtx {
             syntax_filter: String::new(),
             search_syntax_variants: default_search_syntax_variants(),
             detected_languages: Default::default(),
+            remember_last_paths: default_remember_last_paths(),
+            last_paths: Default::default(),
+            last_folders: [false; 2],
+            pick_dir: None,
         }
     }
 }
@@ -239,6 +259,55 @@ impl AppStateCtx {
                 .viewers
                 .is_none_or(|v| v == Viewers::Pair(ViewerKind::Text))
     }
+
+    pub(super) fn remember_paths(&mut self, temp_root: &Path) {
+        let sides = [self.file_1.get_full_path(), self.file_2.get_full_path()]
+            .map(|path| (self.remember_last_paths && !path.is_temp(temp_root)).then_some(path));
+        self.last_paths = sides
+            .each_ref()
+            .map(|side| side.as_ref().map(ToString::to_string).unwrap_or_default());
+        self.last_folders = sides.map(|side| {
+            side.is_some_and(|path| self.known_folders.contains(&folder_key(&path)))
+        });
+    }
+
+    pub(super) fn restore_last_paths(&mut self) {
+        if !self.remember_last_paths {
+            return;
+        }
+        let files = [&mut self.file_1, &mut self.file_2];
+        for ((file, saved), folder) in files.into_iter().zip(&self.last_paths).zip(self.last_folders)
+        {
+            if saved.is_empty() {
+                continue;
+            }
+            let path = UniversalPath::new(saved);
+            if let UniversalPath::Local(local) = &path
+                && !local.exists()
+            {
+                continue;
+            }
+            if folder {
+                self.known_folders.insert(folder_key(&path));
+            }
+            file.restore_path(path, None);
+        }
+    }
+
+    pub(super) fn remember_pick_dir(&mut self) {
+        for file in [&mut self.file_1, &mut self.file_2] {
+            if let Some(dir) = file.take_picked().as_ref().and_then(folder_holding) {
+                self.pick_dir = Some(dir);
+            }
+        }
+    }
+}
+
+fn folder_holding(picked: &UniversalPath) -> Option<String> {
+    let UniversalPath::Local(path) = picked else {
+        return None;
+    };
+    path.parent()?.to_str().map(str::to_owned)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -403,7 +472,6 @@ mod tests {
         assert!(json.get("extension_map").is_none());
         let restored: AppStateCtx = serde_json::from_value(json).unwrap();
         assert_eq!(restored.legacy_extension_map, None);
-        // Paths aren't saved, so a restart opens a new pair and the override is gone.
         assert_eq!(restored.viewer_override.kind, None);
     }
 
@@ -1062,5 +1130,153 @@ mod tests {
         app.state = Some(AppState::Idle(AppStateCtx::default()));
         app.run_startup_again();
         assert!(matches!(app.state, Some(AppState::Startup(_))));
+    }
+
+    fn outside_the_os_temp_dir() -> tempfile::TempDir {
+        let exe = std::env::current_exe().unwrap();
+        tempfile::tempdir_in(exe.parent().unwrap()).unwrap()
+    }
+
+    fn written(dir: &std::path::Path, name: &str) -> UniversalPath {
+        let path = dir.join(name);
+        std::fs::write(&path, name).unwrap();
+        UniversalPath::from(path)
+    }
+
+    fn app_with_sides(sides: [UniversalPath; 2]) -> ZApp {
+        let mut app = ZApp::new();
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        for (file, side) in [&mut state.file_1, &mut state.file_2].into_iter().zip(sides) {
+            file.restore_path(side, None);
+        }
+        app
+    }
+
+    fn side_paths(app: &mut ZApp) -> [UniversalPath; 2] {
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        [state.file_1.get_full_path(), state.file_2.get_full_path()]
+    }
+
+    fn saved_and_started(app: &mut ZApp, args: &[&str]) -> ZApp {
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(app, &mut storage);
+        let mut restored: ZApp = serde_json::from_str(&storage.0[eframe::APP_KEY]).unwrap();
+        restored.launch(args.iter().map(std::ffi::OsString::from).collect());
+        restored
+    }
+
+    #[test]
+    fn reopening_the_last_sides_defaults_on_and_survives_a_restart() {
+        assert!(AppStateCtx::default().remember_last_paths);
+        let ctx = AppStateCtx {
+            remember_last_paths: false,
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(&ctx).unwrap();
+        let restored: AppStateCtx = serde_json::from_value(json.clone()).unwrap();
+        assert!(!restored.remember_last_paths);
+
+        let object = json.as_object_mut().unwrap();
+        for key in ["remember_last_paths", "last_paths", "last_folders", "pick_dir"] {
+            object.remove(key).unwrap();
+        }
+        let old: AppStateCtx = serde_json::from_value(json).unwrap();
+        assert!(old.remember_last_paths);
+        assert_eq!(old.last_paths, [String::new(), String::new()]);
+        assert_eq!(old.pick_dir, None);
+    }
+
+    #[test]
+    fn the_last_files_and_folders_reopen_on_a_start_without_arguments() {
+        let dir = outside_the_os_temp_dir();
+        let folders = ["left", "right"].map(|name| {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+            UniversalPath::from(dir.path().join(name))
+        });
+        let files = ["a.txt", "b.txt"].map(|name| written(dir.path(), name));
+        let revisions = [
+            UniversalPath::new("//depot/main/a.cpp#3"),
+            UniversalPath::new(format!("{}@git:HEAD~1", dir.path().join("deleted.txt").display())),
+        ];
+        for pair in [files, folders.clone(), revisions] {
+            let mut restored = saved_and_started(&mut app_with_sides(pair.clone()), &[]);
+            assert_eq!(side_paths(&mut restored), pair);
+        }
+
+        let mut restored = saved_and_started(&mut app_with_sides(folders), &[]);
+        assert!(restored.resolve_folder_pair());
+    }
+
+    #[test]
+    fn a_depot_folder_pair_reopens_as_folders() {
+        let mut app = ZApp::new();
+        app.launch(["--folder", "//depot/a", "//depot/b"].map(Into::into).to_vec());
+        assert!(app.resolve_folder_pair());
+
+        let mut restored = saved_and_started(&mut app, &[]);
+
+        assert!(restored.resolve_folder_pair());
+    }
+
+    #[test]
+    fn command_line_sides_win_over_the_last_sides() {
+        let dir = outside_the_os_temp_dir();
+        let [a, b] = ["a.txt", "b.txt"].map(|name| written(dir.path(), name));
+        let mut app = app_with_sides([a.clone(), b.clone()]);
+
+        let mut restored = saved_and_started(&mut app, &[&b.to_string(), &a.to_string()]);
+
+        assert_eq!(side_paths(&mut restored), [b, a]);
+    }
+
+    #[test]
+    fn a_local_side_that_is_gone_or_a_temp_copy_is_not_reopened() {
+        let dir = outside_the_os_temp_dir();
+        let kept = written(dir.path(), "kept.txt");
+        let temp = tempfile::tempdir().unwrap();
+        let temp_copy = written(temp.path(), "p4_copy.txt");
+        let gone = UniversalPath::from(dir.path().join("gone.txt"));
+
+        let mut restored = saved_and_started(&mut app_with_sides([temp_copy, kept.clone()]), &[]);
+        assert_eq!(side_paths(&mut restored), [UniversalPath::default(), kept.clone()]);
+
+        let mut restored = saved_and_started(&mut app_with_sides([kept.clone(), gone]), &[]);
+        assert_eq!(side_paths(&mut restored), [kept, UniversalPath::default()]);
+    }
+
+    #[test]
+    fn with_reopening_off_a_start_is_empty_but_the_picker_keeps_its_folder() {
+        let dir = outside_the_os_temp_dir();
+        let [a, b] = ["a.txt", "b.txt"].map(|name| written(dir.path(), name));
+        let mut app = app_with_sides([a.clone(), b]);
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        state.remember_last_paths = false;
+        state.file_1.get_tx().send(a).unwrap();
+        state.remember_pick_dir();
+
+        let mut restored = saved_and_started(&mut app, &[]);
+
+        assert_eq!(side_paths(&mut restored), [UniversalPath::default(), UniversalPath::default()]);
+        let state = restored.state.as_mut().unwrap().ctx_mut();
+        assert_eq!(state.pick_dir.as_deref(), dir.path().to_str());
+    }
+
+    #[test]
+    fn the_picker_starts_in_the_folder_holding_the_last_pick() {
+        let mut ctx = AppStateCtx::default();
+        let folder = std::path::Path::new("work").join("old");
+
+        ctx.file_2.get_tx().send(UniversalPath::from(folder.join("a.txt"))).unwrap();
+        ctx.remember_pick_dir();
+        assert_eq!(ctx.pick_dir.as_deref(), folder.to_str());
+
+        ctx.file_1.get_tx().send(UniversalPath::from(folder.as_path())).unwrap();
+        ctx.remember_pick_dir();
+        assert_eq!(ctx.pick_dir.as_deref(), Some("work"));
+
+        ctx.file_1.get_tx().send(UniversalPath::new("//depot/main/a.txt")).unwrap();
+        ctx.file_2.set_path(UniversalPath::from(folder.join("typed.txt")));
+        ctx.remember_pick_dir();
+        assert_eq!(ctx.pick_dir.as_deref(), Some("work"));
     }
 }

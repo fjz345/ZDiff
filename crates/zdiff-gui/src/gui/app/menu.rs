@@ -48,6 +48,8 @@ pub(super) struct MenuCtx<'a> {
     pub revert_buttons: &'a mut bool,
     pub text_diff_shown: bool,
     pub folders: bool,
+    pub remember_last_paths: &'a mut bool,
+    pub pick_dir: Option<&'a str>,
 }
 
 impl ZApp {
@@ -77,6 +79,8 @@ impl ZApp {
             revert_buttons,
             text_diff_shown,
             folders,
+            remember_last_paths,
+            pick_dir,
         } = menu_ctx;
         let keymap = &keybindings.keymap;
         ui.horizontal(|ui| {
@@ -91,22 +95,24 @@ impl ZApp {
                             .clicked()
                         {
                             let ctx = ui.ctx().clone();
-                            Self::open_file_picker(file_1.get_tx(), ctx);
+                            Self::open_file_picker(file_1.get_tx(), pick_dir, ctx);
                         }
                         if menu_item(ui, "Open Right", keymap, FileAction::OpenFileTarget)
                             .clicked()
                         {
                             let ctx = ui.ctx().clone();
-                            Self::open_file_picker(file_2.get_tx(), ctx);
+                            Self::open_file_picker(file_2.get_tx(), pick_dir, ctx);
                         }
                         #[cfg(not(any(windows, target_os = "macos")))]
                         {
                             if ui.button("Open Left Folder...").clicked() {
-                                Self::open_folder_picker(file_1.get_tx(), ui.ctx().clone());
+                                let ctx = ui.ctx().clone();
+                                Self::open_folder_picker(file_1.get_tx(), pick_dir, ctx);
                                 ui.close();
                             }
                             if ui.button("Open Right Folder...").clicked() {
-                                Self::open_folder_picker(file_2.get_tx(), ui.ctx().clone());
+                                let ctx = ui.ctx().clone();
+                                Self::open_folder_picker(file_2.get_tx(), pick_dir, ctx);
                                 ui.close();
                             }
                         }
@@ -305,6 +311,11 @@ impl ZApp {
                             .on_hover_text(
                                 "The < and > buttons that replace a hunk on one side; off leaves \
                              the same replace in a line's right-click menu",
+                            );
+                        ui.checkbox(remember_last_paths, "Reopen Last Files and Folders")
+                            .on_hover_text(
+                                "A start without paths on the command line reopens the sides open \
+                             at exit; a local path that is gone or a temp copy stays empty",
                             );
                         if menu_item(ui, "P4Config", keymap, FileAction::OpenUniversalPath)
                             .clicked()

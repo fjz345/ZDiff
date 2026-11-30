@@ -94,6 +94,10 @@ impl ZApp {
                 detected_languages,
                 p4_profiles,
                 regex_ignore_presets,
+                remember_last_paths,
+                last_paths: _,
+                last_folders: _,
+                pick_dir,
             } = app_ctx;
             let timed = frame_stats::scope("Language detection");
             let detected = [
@@ -149,6 +153,8 @@ impl ZApp {
                     revert_buttons,
                     text_diff_shown,
                     folders,
+                    remember_last_paths,
+                    pick_dir: pick_dir.as_deref(),
                 },
             );
             self.frame_stats.mark("Menu bar and windows");
@@ -450,12 +456,16 @@ impl ZApp {
             }
 
             match behavior.ctx_file_diff.open_file_request.take() {
-                Some(ActiveSide::Left) => {
-                    Self::open_file_picker(app_ctx.file_1.get_tx(), ctx.clone())
-                }
-                Some(ActiveSide::Right) => {
-                    Self::open_file_picker(app_ctx.file_2.get_tx(), ctx.clone())
-                }
+                Some(ActiveSide::Left) => Self::open_file_picker(
+                    app_ctx.file_1.get_tx(),
+                    app_ctx.pick_dir.as_deref(),
+                    ctx.clone(),
+                ),
+                Some(ActiveSide::Right) => Self::open_file_picker(
+                    app_ctx.file_2.get_tx(),
+                    app_ctx.pick_dir.as_deref(),
+                    ctx.clone(),
+                ),
                 None => {}
             }
             if let Some(file_path) = behavior.ctx_file_diff.load_file_1_request.take() {
