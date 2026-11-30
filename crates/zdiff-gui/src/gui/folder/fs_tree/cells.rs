@@ -709,10 +709,10 @@ pub(super) fn render_side_cell(
     let label = match meta.zip(stats) {
         Some((meta, stats)) => label.map(|label| {
             label.on_hover_ui(|ui| {
-                ui.strong(if entry.rel_path.is_empty() {
+                ui.strong(if side_rel_path.is_empty() {
                     "Root"
                 } else {
-                    &entry.rel_path
+                    side_rel_path
                 });
                 for line in meta_tooltip_lines(stats, meta.shown) {
                     ui.label(line);
