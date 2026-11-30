@@ -1057,6 +1057,32 @@ mod tests {
     }
 
     #[test]
+    fn a_new_window_opens_its_pair_and_never_saves_while_a_plain_launch_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let pair = ["a.txt", "b.txt"].map(|name| {
+            std::fs::write(dir.path().join(name), name).unwrap();
+            UniversalPath::Local(dir.path().join(name))
+        });
+        let mut new_window = ZApp::new();
+        new_window.launch(crate::cli::new_window_args(&pair));
+        let state = new_window.state.as_mut().unwrap().ctx_mut();
+        assert_eq!(
+            [state.file_1.get_full_path(), state.file_2.get_full_path()],
+            pair
+        );
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut new_window, &mut storage);
+        assert!(storage.0.is_empty(), "{:?}", storage.0.keys());
+        assert!(!eframe::App::persist_egui_memory(&new_window));
+
+        let mut plain = ZApp::new();
+        plain.launch(pair.map(|path| path.to_string().into()).into());
+        eframe::App::save(&mut plain, &mut storage);
+        assert!(storage.0.contains_key(eframe::APP_KEY));
+        assert!(eframe::App::persist_egui_memory(&plain));
+    }
+
+    #[test]
     fn a_restored_idle_app_runs_startup_again() {
         let mut app = ZApp::new();
         app.state = Some(AppState::Idle(AppStateCtx::default()));

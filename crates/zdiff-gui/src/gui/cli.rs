@@ -124,6 +124,7 @@ TortoiseSVN / TortoiseGit:
 
 Help: -h  --help  /?
 Log:  -log  log to the launching terminal, or to a new console window
+No save: --no-save  this window never saves its state (windows the folder diff opens)
 
 Labels replace the path in the path bar and window title; the path is in the tooltip.
 Unknown flags are ignored with a warning in the log.";
@@ -387,10 +388,22 @@ pub fn parse_launch(
     Ok(Launch { folders, ..launch })
 }
 
+pub const NO_SAVE_FLAG: &str = "--no-save";
+
+pub fn take_no_save_flag(args: Vec<OsString>) -> (bool, Vec<OsString>) {
+    let (flags, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|arg| arg == NO_SAVE_FLAG);
+    (!flags.is_empty(), rest)
+}
+
+pub fn new_window_args(pair: &[UniversalPath; 2]) -> Vec<OsString> {
+    let paths = pair.iter().map(|path| path.to_string().into());
+    std::iter::once(NO_SAVE_FLAG.into()).chain(paths).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zdiff::universal_path::DepotRev;
+    use zdiff::universal_path::{DepotRev, GitRev};
 
     fn parse(args: &[&str]) -> Result<Launch, LaunchError> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
@@ -836,6 +849,36 @@ mod tests {
             diff(side("/home/me/a.txt", None), side("/tmp/b.txt", None))
         );
         assert!(launch.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_new_window_launch_carries_no_save_and_parses_back_to_its_pair_without_labels() {
+        let local = |path: &str| UniversalPath::Local(path.into());
+        let pairs = [
+            [local(r"C:\left dir\a b.txt"), local(r"C:\right dir\a b.txt")],
+            [
+                UniversalPath::Git(r"C:\repo\src\a.rs".into(), GitRev::Rev("origin/main".into())),
+                UniversalPath::Git(r"C:\repo\src\a.rs".into(), GitRev::Index),
+            ],
+            [
+                UniversalPath::Depot("//depot/main/a.cpp".into(), Some(DepotRev::Rev(3))),
+                UniversalPath::Depot("//depot/main/a.cpp".into(), Some(DepotRev::Shelf(12))),
+            ],
+            [local(r"C:\left dir\only.txt"), UniversalPath::default()],
+            [UniversalPath::default(), local(r"C:\right dir\only.txt")],
+        ];
+        for pair in pairs {
+            let (no_save, args) = take_no_save_flag(new_window_args(&pair));
+            assert!(no_save);
+            let [left, right] = pair;
+            let launch = parse_launch(&args, |_| false).unwrap();
+            let unlabeled = |path| Side { path, label: None };
+            assert_eq!(launch.request, diff(unlabeled(left), unlabeled(right)));
+            assert!(launch.warnings.is_empty(), "{:?}", launch.warnings);
+        }
+
+        let plain: Vec<OsString> = ["a", "b"].map(OsString::from).into();
+        assert_eq!(take_no_save_flag(plain.clone()), (false, plain));
     }
 
     #[test]

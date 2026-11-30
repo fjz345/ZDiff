@@ -34,7 +34,7 @@ use crate::folder::{
     export::{folder_diff_report, save_report},
     folder_keymap::{self, FolderAction},
     fs_tree::{FileSystemView, RowsId, VisibleRowTwoFolderDiff, apply_blueprint_results},
-    open_file::OpenFileSettings,
+    open_file::{self, OpenFileSettings},
     panes::{PathDiffView, TreeBehavior, ViewChoice},
     path_diff_pane::{FilterPresets, PathDiffPane},
     revision_open,
@@ -268,10 +268,20 @@ impl FolderState {
     fn take_open_pair(&mut self) -> Option<[UniversalPath; 2]> {
         let message = self.tool_message.as_mut()?;
         let pair = message.open_in_app.take()?;
+        let pair = if self.open_file.new_window {
+            if let Err(err) = open_file::spawn_new_window(&pair) {
+                let error = format!("opening a new window failed: {err}");
+                log::error!("{error}");
+                message.error = Some(error);
+            }
+            None
+        } else {
+            Some(pair)
+        };
         if *message == ToolMessage::default() {
             self.tool_message = None;
         }
-        Some(pair)
+        pair
     }
 
     fn export_folder_diff(&mut self) {
@@ -1627,12 +1637,25 @@ mod tests {
             program: "code".to_owned(),
             arguments: "--goto \"{path}\"".to_owned(),
             double_click_opens_file: false,
+            new_window: true,
         };
 
         let json = serde_json::to_string(&state).unwrap();
         let restored: FolderState = serde_json::from_str(&json).unwrap();
 
         assert_eq!(restored.open_file, state.open_file);
+    }
+
+    #[test]
+    fn a_state_saved_before_new_windows_opens_in_this_window() {
+        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+        let open_file = json["open_file"].as_object_mut().unwrap();
+        open_file.remove("new_window").unwrap();
+
+        let restored: FolderState = serde_json::from_value(json).unwrap();
+
+        assert!(!restored.open_file.new_window);
+        assert!(!FolderState::default().open_file.new_window);
     }
 
     #[test]

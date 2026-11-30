@@ -2,12 +2,13 @@ use std::{path::Path, process::Command};
 
 use eframe::egui;
 use serde::{Deserialize, Serialize};
+use zdiff::universal_path::UniversalPath;
 use zdiff_folder::{
     external_diff_tool::{split_args, wait_in_background},
     vcs_source::ContentSource,
 };
 
-use crate::folder::tools_window::resolve_tool_exe;
+use crate::{cli, folder::tools_window::resolve_tool_exe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum FileOpener {
@@ -24,6 +25,7 @@ pub struct OpenFileSettings {
     pub program: String,
     pub arguments: String,
     pub double_click_opens_file: bool,
+    pub new_window: bool,
 }
 
 impl Default for OpenFileSettings {
@@ -33,6 +35,7 @@ impl Default for OpenFileSettings {
             program: String::new(),
             arguments: format!("\"{PATH_PLACEHOLDER}\""),
             double_click_opens_file: true,
+            new_window: false,
         }
     }
 }
@@ -109,6 +112,13 @@ pub fn spawn(mut command: Command) -> Result<(), String> {
     }
 }
 
+pub fn spawn_new_window(pair: &[UniversalPath; 2]) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("no path to this program: {e}"))?;
+    let mut command = Command::new(exe);
+    command.args(cli::new_window_args(pair));
+    spawn(command)
+}
+
 pub fn options_ui(ui: &mut egui::Ui, settings: &mut OpenFileSettings) {
     ui.menu_button("Open Files With", |ui| {
         let opener = &mut settings.opener;
@@ -128,6 +138,11 @@ pub fn options_ui(ui: &mut egui::Ui, settings: &mut OpenFileSettings) {
         .on_hover_text(
             "Double-clicking a file's name opens that file; off opens the diff. A double-click \
              in the center column always opens the diff",
+        );
+    ui.checkbox(&mut settings.new_window, "Open Diffs in a New Window")
+        .on_hover_text(
+            "Diffs and files that open in ZDiff open in a new ZDiff window, which never saves \
+             its state; this window stays on the folders",
         );
 }
 
