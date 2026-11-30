@@ -23,7 +23,7 @@ pub(super) enum LaunchOutcome {
     Error(String),
 }
 
-fn absolute_folder(side: UniversalPath) -> UniversalPath {
+pub(super) fn absolute_side(side: UniversalPath) -> UniversalPath {
     let absolute = |folder: PathBuf| std::path::absolute(&folder).unwrap_or(folder);
     match side {
         UniversalPath::Local(folder) => UniversalPath::from(absolute(folder)),
@@ -80,7 +80,7 @@ pub(super) fn apply_launch(
     for (file, side) in [(file_1, left), (file_2, right)] {
         let is_folder = launch.folders || side.path.as_path().is_some_and(Path::is_dir);
         let path = if is_folder && !side.path.is_empty() {
-            absolute_folder(side.path)
+            absolute_side(side.path)
         } else {
             side.path
         };

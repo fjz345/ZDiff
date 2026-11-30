@@ -8,7 +8,9 @@ use zdiff::{
     diff_builder::DiffBuilderOptions, myers::MyersDiffAlgorithm, universal_path::UniversalPath,
 };
 
-use super::{counterpart::HeaderSourceCheck, folder_mode::folder_key, nav::NavHistory};
+use super::{
+    counterpart::HeaderSourceCheck, folder_mode::folder_key, launch::absolute_side, nav::NavHistory,
+};
 use crate::{
     diff_ctx::DiffProcessor,
     file::FileProcessor,
@@ -265,6 +267,7 @@ impl AppStateCtx {
 
     pub(super) fn remember_paths(&mut self, temp_root: &Path) {
         let sides = [self.file_1.get_full_path(), self.file_2.get_full_path()]
+            .map(absolute_side)
             .map(|path| (self.remember_last_paths && !path.is_temp(temp_root)).then_some(path));
         self.last_paths = sides
             .each_ref()
@@ -1245,6 +1248,36 @@ mod tests {
 
         let mut restored = saved_and_started(&mut app_with_sides([kept.clone(), gone]), &[]);
         assert_eq!(side_paths(&mut restored), [kept, UniversalPath::default()]);
+    }
+
+    #[test]
+    fn a_relative_side_reopens_as_the_file_it_named_in_the_launch_folder() {
+        let relative = [
+            UniversalPath::new("Cargo.toml"),
+            UniversalPath::new("README.md@git:HEAD"),
+        ];
+        let absolute = |name| std::path::absolute(name).unwrap();
+
+        let mut restored = saved_and_started(&mut app_with_sides(relative), &[]);
+
+        assert_eq!(
+            side_paths(&mut restored),
+            [
+                UniversalPath::from(absolute("Cargo.toml")),
+                UniversalPath::new(format!("{}@git:HEAD", absolute("README.md").display())),
+            ]
+        );
+
+        let one_sided = [UniversalPath::default(), UniversalPath::new("Cargo.toml")];
+        let mut restored = saved_and_started(&mut app_with_sides(one_sided), &[]);
+
+        assert_eq!(
+            side_paths(&mut restored),
+            [
+                UniversalPath::default(),
+                UniversalPath::from(absolute("Cargo.toml"))
+            ]
+        );
     }
 
     #[test]
