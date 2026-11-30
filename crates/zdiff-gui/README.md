@@ -87,8 +87,8 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - PDBs are compared by bytes here, so a rebuild always differs; open the row for the PDB viewer
 * Toolbar, in the file toolbar's place: Tree | Map | Duplicates, Collapse All (Expand All once anything is folded) / Expand Diffs Only and the option toggles in one row, the filters below. In a narrow window its groups wrap onto more rows instead of clipping
     - F: flat list by depth
-    - D: diff only
-    - P: show parent folders (with diff only)
+    - State filter, labelled with its preset: a click cycles All, Diff, =≠ (hides entries on one side only), = (same or similar); its ⏷ ticks Equal, Changed (also not compared yet), Left only, Right only (Custom when no preset matches; the last ticked box stays). A folder on both sides shows only for the entries kept below it
+    - P: show parent folders (with a state filter)
     - L: likeness bar, how alike each pair is (lines, pixels or bytes); hovering a file's bar shows where it differs, computed on the first hover: text a strip of changed lines per side, binary a strip of unequal bytes, images a thumbnail of the per-pixel difference
     - T: tolerance, differing files that pass the size, modification time or likeness criteria count as Similar
 * Map view (Ctrl+M toggles Tree and Map)

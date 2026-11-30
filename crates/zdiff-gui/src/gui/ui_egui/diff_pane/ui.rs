@@ -107,7 +107,7 @@ impl FileDiffPane {
         let action_hint = |action: FileAction| hint(action, action.label());
 
         if let Some(folder) = ctx.folder.as_deref_mut() {
-            folder.toolbar_ui(ui);
+            folder.toolbar_ui(ui, ctx.sides_swapped);
         } else {
             toolbar(ui, |ui| {
                 toolbar_group(ui, |ui| {

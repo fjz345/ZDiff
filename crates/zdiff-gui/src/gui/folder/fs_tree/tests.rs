@@ -8,7 +8,7 @@ use crate::folder::revision_open;
 use crate::folder::status_line::ToolMessage;
 use crate::folder::tree_compare::pending_pairs;
 use crate::folder::tree_cursor::{CursorRequest, TreeCursor};
-use crate::folder::tree_filter::{DiffFilter, StateFilter, arrange_two_folder_rows};
+use crate::folder::tree_filter::{DiffFilter, StateSet, arrange_two_folder_rows};
 use crate::folder::tree_guides::tree_guides;
 use crate::folder::tree_likeness::FolderLikeness;
 use crate::folder::tree_sort::{SortKey, TreeSort, sort_two_folder_rows};
@@ -444,7 +444,7 @@ fn a_folder_of_same_and_similar_files_is_similar_and_hidden_by_diff_only() {
         ]
     );
     let diff_only = DiffFilter {
-        states: StateFilter::Diff,
+        states: StateSet::DIFF,
         show_parents: true,
     };
     let shown = arrange_two_folder_rows(rows, diff_only, TreeSort::default());
@@ -2413,7 +2413,7 @@ fn next_and_prev_diff_reach_every_differing_file_in_every_option_combination() {
     let flat_order = ["b.txt", "left_only.txt", "right_only.txt", "sub/deep/e.txt"];
     let list_order = ["b.txt", "sub/deep/e.txt", "left_only.txt", "right_only.txt"];
 
-    for states in [StateFilter::All, StateFilter::Diff] {
+    for states in [StateSet::ALL, StateSet::DIFF] {
         for show_parents in [true, false] {
             for flat in [false, true] {
                 let filter = DiffFilter {

@@ -7,21 +7,114 @@ use crate::folder::{
     tree_sort::{TreeSort, sort_file_list, sort_two_folder_rows},
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StateFilter {
-    #[default]
-    All,
-    Diff,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateClass {
     Equal,
+    Changed,
+    OnlyFirst,
+    OnlySecond,
 }
 
-impl StateFilter {
-    pub fn next(self) -> Self {
-        match self {
-            StateFilter::All => StateFilter::Diff,
-            StateFilter::Diff => StateFilter::Equal,
-            StateFilter::Equal => StateFilter::All,
+impl StateClass {
+    pub const ALL: [StateClass; 4] = [
+        StateClass::Equal,
+        StateClass::Changed,
+        StateClass::OnlyFirst,
+        StateClass::OnlySecond,
+    ];
+
+    pub fn of(state: &DiffState) -> Self {
+        match state {
+            DiffState::Same(..) | DiffState::Similar(..) => StateClass::Equal,
+            DiffState::Different(..) | DiffState::Pending(..) => StateClass::Changed,
+            DiffState::OnlyInFirst(..) => StateClass::OnlyFirst,
+            DiffState::OnlyInSecond(..) => StateClass::OnlySecond,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateSet {
+    equal: bool,
+    changed: bool,
+    only_first: bool,
+    only_second: bool,
+}
+
+impl StateSet {
+    pub const ALL: Self = Self {
+        equal: true,
+        changed: true,
+        only_first: true,
+        only_second: true,
+    };
+    pub const DIFF: Self = Self {
+        equal: false,
+        ..Self::ALL
+    };
+    pub const PAIRED: Self = Self {
+        only_first: false,
+        only_second: false,
+        ..Self::ALL
+    };
+    pub const EQUAL: Self = Self {
+        changed: false,
+        ..Self::PAIRED
+    };
+    pub const PRESETS: [(Self, &'static str); 4] = [
+        (Self::ALL, "All"),
+        (Self::DIFF, "Diff"),
+        (Self::PAIRED, "=≠"),
+        (Self::EQUAL, "="),
+    ];
+
+    pub fn shows(self, class: StateClass) -> bool {
+        match class {
+            StateClass::Equal => self.equal,
+            StateClass::Changed => self.changed,
+            StateClass::OnlyFirst => self.only_first,
+            StateClass::OnlySecond => self.only_second,
+        }
+    }
+
+    pub fn can_toggle(self, class: StateClass) -> bool {
+        StateClass::ALL
+            .into_iter()
+            .any(|other| other != class && self.shows(other))
+    }
+
+    pub fn toggled(self, class: StateClass) -> Self {
+        if !self.can_toggle(class) {
+            return self;
+        }
+        let mut set = self;
+        let shown = match class {
+            StateClass::Equal => &mut set.equal,
+            StateClass::Changed => &mut set.changed,
+            StateClass::OnlyFirst => &mut set.only_first,
+            StateClass::OnlySecond => &mut set.only_second,
+        };
+        *shown = !*shown;
+        set
+    }
+
+    pub fn next(self) -> Self {
+        let presets = Self::PRESETS.map(|(set, _)| set);
+        presets
+            .iter()
+            .position(|&preset| preset == self)
+            .map_or(Self::ALL, |i| presets[(i + 1) % presets.len()])
+    }
+
+    pub fn label(self) -> &'static str {
+        Self::PRESETS
+            .into_iter()
+            .find(|&(preset, _)| preset == self)
+            .map_or("Custom", |(_, name)| name)
+    }
+
+    fn is_empty(self) -> bool {
+        StateClass::ALL.into_iter().all(|class| !self.shows(class))
     }
 }
 
@@ -29,7 +122,7 @@ impl StateFilter {
 #[serde(default)]
 pub struct DiffFilter {
     #[serde(alias = "diff_only", deserialize_with = "deserialize_states")]
-    pub states: StateFilter,
+    pub states: StateSet,
     /// Only applies when `states` filters.
     pub show_parents: bool,
 }
@@ -37,30 +130,43 @@ pub struct DiffFilter {
 impl Default for DiffFilter {
     fn default() -> Self {
         Self {
-            states: StateFilter::All,
+            states: StateSet::ALL,
             show_parents: true,
         }
     }
 }
 
-/// Also reads the `diff_only` bool saved before `states` existed.
-fn deserialize_states<'de, D: Deserializer<'de>>(deserializer: D) -> Result<StateFilter, D::Error> {
+/// Also reads the `diff_only` bool and the preset names saved before the set existed.
+fn deserialize_states<'de, D: Deserializer<'de>>(deserializer: D) -> Result<StateSet, D::Error> {
+    #[derive(Deserialize)]
+    enum Preset {
+        All,
+        Diff,
+        Equal,
+    }
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Saved {
         DiffOnly(bool),
-        States(StateFilter),
+        Preset(Preset),
+        States(StateSet),
     }
-    Ok(match Saved::deserialize(deserializer)? {
-        Saved::DiffOnly(true) => StateFilter::Diff,
-        Saved::DiffOnly(false) => StateFilter::All,
+    let states = match Saved::deserialize(deserializer)? {
+        Saved::DiffOnly(true) | Saved::Preset(Preset::Diff) => StateSet::DIFF,
+        Saved::DiffOnly(false) | Saved::Preset(Preset::All) => StateSet::ALL,
+        Saved::Preset(Preset::Equal) => StateSet::EQUAL,
         Saved::States(states) => states,
+    };
+    Ok(if states.is_empty() {
+        StateSet::ALL
+    } else {
+        states
     })
 }
 
 impl DiffFilter {
     pub fn filters(self) -> bool {
-        self.states != StateFilter::All
+        self.states != StateSet::ALL
     }
 
     pub fn lists_files(self) -> bool {
@@ -96,9 +202,9 @@ impl DuplicatesFilter {
     pub fn diff_filter(self) -> DiffFilter {
         DiffFilter {
             states: if self.duplicates_only {
-                StateFilter::Diff
+                StateSet::DIFF
             } else {
-                StateFilter::All
+                StateSet::ALL
             },
             show_parents: self.show_parents,
         }
@@ -111,14 +217,19 @@ pub fn filter_diff_rows(
     rows: Vec<VisibleRowTwoFolderDiff>,
     filter: DiffFilter,
 ) -> Vec<VisibleRowTwoFolderDiff> {
-    let equal = |row: &VisibleRowTwoFolderDiff| {
-        matches!(row.diff_state, DiffState::Same(..) | DiffState::Similar(..))
-    };
-    match filter.states {
-        StateFilter::All => rows,
-        StateFilter::Diff => filter_rows(rows, filter, |row| !equal(row)),
-        StateFilter::Equal => filter_rows(rows, filter, equal),
-    }
+    filter_rows(rows, filter, |row| {
+        !is_differing_folder_pair(row) && filter.states.shows(StateClass::of(&row.diff_state))
+    })
+}
+
+/// Its state aggregates entries the filter may hide, so only the entries kept below it show it.
+fn is_differing_folder_pair(row: &VisibleRowTwoFolderDiff) -> bool {
+    let folder_on_each_side = row.is_dir && row.file_kinds == [None, None];
+    folder_on_each_side
+        && matches!(
+            row.diff_state,
+            DiffState::Different(..) | DiffState::Pending(..)
+        )
 }
 
 /// `filter_diff_rows` with `keep` deciding which rows are kept.
@@ -164,7 +275,7 @@ pub fn arrange_two_folder_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{DiffFilter, StateFilter, arrange_two_folder_rows, filter_diff_rows};
+    use super::{DiffFilter, StateClass, StateSet, arrange_two_folder_rows, filter_diff_rows};
     use crate::folder::fs_tree::{DiffState, VisibleRowTwoFolderDiff};
     use crate::folder::tree_sort::{SortKey, TreeSort};
 
@@ -205,27 +316,128 @@ mod tests {
     }
 
     const DIFF_ONLY: DiffFilter = DiffFilter {
-        states: StateFilter::Diff,
+        states: StateSet::DIFF,
         show_parents: true,
     };
     const FILE_LIST: DiffFilter = DiffFilter {
-        states: StateFilter::Diff,
+        states: StateSet::DIFF,
         show_parents: false,
     };
     const EQUAL: DiffFilter = DiffFilter {
-        states: StateFilter::Equal,
+        states: StateSet::EQUAL,
         show_parents: true,
     };
     const EQUAL_FILE_LIST: DiffFilter = DiffFilter {
-        states: StateFilter::Equal,
+        states: StateSet::EQUAL,
         show_parents: false,
     };
 
+    const PAIRED: DiffFilter = DiffFilter {
+        states: StateSet::PAIRED,
+        show_parents: true,
+    };
+
+    fn with_a_folder_that_differs_only_by_an_added_file() -> Vec<VisibleRowTwoFolderDiff> {
+        let mut rows = rows();
+        rows.push(row("only_added", true, DiffState::Different(0, 0)));
+        rows.push(row("only_added/new.txt", false, DiffState::OnlyInSecond(0)));
+        rows.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+        rows
+    }
+
+    fn only(class: StateClass) -> StateSet {
+        StateClass::ALL
+            .into_iter()
+            .filter(|&other| other != class)
+            .fold(StateSet::ALL, StateSet::toggled)
+    }
+
     #[test]
-    fn the_state_filter_cycles_all_diff_equal() {
-        assert_eq!(StateFilter::All.next(), StateFilter::Diff);
-        assert_eq!(StateFilter::Diff.next(), StateFilter::Equal);
-        assert_eq!(StateFilter::Equal.next(), StateFilter::All);
+    fn the_state_presets_cycle_all_diff_paired_equal_and_a_custom_set_goes_to_all() {
+        assert_eq!(StateSet::ALL.next(), StateSet::DIFF);
+        assert_eq!(StateSet::DIFF.next(), StateSet::PAIRED);
+        assert_eq!(StateSet::PAIRED.next(), StateSet::EQUAL);
+        assert_eq!(StateSet::EQUAL.next(), StateSet::ALL);
+        assert_eq!(only(StateClass::OnlyFirst).next(), StateSet::ALL);
+    }
+
+    #[test]
+    fn the_last_shown_state_cannot_be_hidden() {
+        let equal = StateSet::EQUAL;
+        assert!(!equal.can_toggle(StateClass::Equal));
+        assert_eq!(equal.toggled(StateClass::Equal), equal);
+        assert!(equal.can_toggle(StateClass::Changed));
+        assert_eq!(equal.toggled(StateClass::Changed), StateSet::PAIRED);
+        assert_eq!(StateSet::PAIRED.toggled(StateClass::Changed), equal);
+    }
+
+    #[test]
+    fn paired_hides_one_sided_entries_and_folders_that_differ_only_by_them() {
+        assert_eq!(
+            paths(&filter_diff_rows(
+                with_a_folder_that_differs_only_by_an_added_file(),
+                PAIRED
+            )),
+            [
+                "",
+                "a",
+                "a/same.txt",
+                "a/x",
+                "a/x/b.txt",
+                "c.txt",
+                "equal",
+                "equal/deep",
+                "equal/deep/e.txt",
+                "pending.txt",
+                "same.txt",
+            ]
+        );
+    }
+
+    #[test]
+    fn paired_without_parents_lists_only_equal_and_changed_files() {
+        let paired_file_list = DiffFilter {
+            show_parents: false,
+            ..PAIRED
+        };
+        assert_eq!(
+            paths(&filter_diff_rows(
+                with_a_folder_that_differs_only_by_an_added_file(),
+                paired_file_list
+            )),
+            [
+                "",
+                "a/same.txt",
+                "a/x/b.txt",
+                "c.txt",
+                "equal/deep/e.txt",
+                "pending.txt",
+                "same.txt",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_single_one_sided_class_keeps_its_entries_and_the_folders_above_them() {
+        let rows = with_a_folder_that_differs_only_by_an_added_file;
+        let showing = |class| DiffFilter {
+            states: only(class),
+            show_parents: true,
+        };
+        assert_eq!(
+            paths(&filter_diff_rows(rows(), showing(StateClass::OnlyFirst))),
+            ["", "empty_removed", "removed.txt"]
+        );
+        assert_eq!(
+            paths(&filter_diff_rows(rows(), showing(StateClass::OnlySecond))),
+            [
+                "",
+                "added",
+                "added/new.txt",
+                "only_added",
+                "only_added/new.txt"
+            ]
+        );
     }
 
     #[test]
@@ -257,7 +469,7 @@ mod tests {
         let all = paths(&rows()).len();
         for show_parents in [true, false] {
             let filter = DiffFilter {
-                states: StateFilter::All,
+                states: StateSet::ALL,
                 show_parents,
             };
             assert_eq!(filter_diff_rows(rows(), filter).len(), all);
@@ -450,7 +662,7 @@ mod tests {
         let tree = TreeSort::default();
         let flat = TreeSort { flat: true, ..tree };
         let no_diff_only_no_parents = DiffFilter {
-            states: StateFilter::All,
+            states: StateSet::ALL,
             show_parents: false,
         };
         assert!(!DiffFilter::default().is_flat(tree));
