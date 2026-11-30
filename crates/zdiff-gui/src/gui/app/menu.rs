@@ -342,6 +342,15 @@ impl ZApp {
                         }
                         if folders {
                             open_file::options_ui(ui, self.folder.open_file_settings_mut());
+                            ui.checkbox(
+                                self.folder.keep_file_pairs_mut(),
+                                "Keep File Pairings Until the App Closes",
+                            )
+                            .on_hover_text(
+                                "Files paired in the row menu stay paired when other folders \
+                                 open, and pair again wherever both are unpaired; off clears \
+                                 them when a folder changes. Never saved",
+                            );
                         }
                         ui.checkbox(&mut self.show_frame_breakdown, "Frame Time Breakdown");
                     });

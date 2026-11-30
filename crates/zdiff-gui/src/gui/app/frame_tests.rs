@@ -1108,3 +1108,98 @@ fn the_row_menu_opens_the_clicked_sides_file_or_the_diff() {
         assert_eq!(sides(&mut app), expected, "{item}");
     }
 }
+
+fn renamed_pair_dirs() -> [TempDir; 2] {
+    let dirs = folder_dirs();
+    std::fs::write(dirs[0].path().join("renamed_long_name.txt"), "same\n").unwrap();
+    std::fs::write(dirs[1].path().join("b.txt"), "same\n").unwrap();
+    dirs
+}
+
+fn painted_at(ctx: &egui::Context, app: &mut ZApp, text: &str) -> egui::Pos2 {
+    let painted = painted_texts(ctx, app, Vec::new());
+    let (_, pos) = painted
+        .into_iter()
+        .rfind(|(painted, _)| painted == text)
+        .unwrap_or_else(|| panic!("{text:?} is not painted"));
+    pos
+}
+
+fn row_menu_item(ctx: &egui::Context, app: &mut ZApp, name: &str, item: &str) {
+    let pos = painted_at(ctx, app, name);
+    click_at(ctx, app, pos, egui::PointerButton::Secondary, 1);
+    let pos = painted_at(ctx, app, item);
+    click_at(ctx, app, pos, egui::PointerButton::Primary, 1);
+}
+
+fn frames_until_rows(ctx: &egui::Context, app: &mut ZApp, rows: usize, equal_row: bool) {
+    frames_until(ctx, app, &format!("showed {rows} rows"), |app, texts| {
+        app.folder.title_counts() == rows.to_string() && texts.iter().any(|t| t == "=") == equal_row
+    });
+}
+
+#[test]
+fn a_marked_file_paired_from_across_stays_one_row_through_a_diff_and_back_until_unpaired() {
+    let dirs = renamed_pair_dirs();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
+
+    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Mark for Pairing");
+    row_menu_item(&ctx, &mut app, "b.txt", "Pair With renamed_long_name.txt");
+    frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
+
+    let left_model = |app: &mut ZApp| {
+        let view = app.folder.state_mut().file_system_model_1_view.as_ref();
+        Arc::as_ptr(&view.expect("the left side is scanned").file_system)
+    };
+    let scanned = left_model(&mut app);
+    frame_texts(
+        &ctx,
+        &mut app,
+        key_press(egui::Key::F5, egui::Modifiers::NONE),
+    );
+    frames_until(&ctx, &mut app, "rescanned", |app, _| {
+        left_model(app) != scanned
+    });
+    frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
+
+    row_menu_item(&ctx, &mut app, "b.txt", "Open Diff");
+    assert_eq!(
+        sides(&mut app),
+        [
+            UniversalPath::Local(dirs[0].path().join("renamed_long_name.txt")),
+            UniversalPath::Local(dirs[1].path().join("b.txt")),
+        ]
+    );
+    frames_until_the_text_diff_shows(&ctx, &mut app);
+    mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
+    frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
+
+    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Unpair");
+    frames_until_rows(&ctx, &mut app, unpaired_rows, false);
+}
+
+#[test]
+fn a_file_paired_from_its_folders_candidates_draws_its_find_matches_on_the_left_only() {
+    let dirs = renamed_pair_dirs();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
+
+    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Pair With");
+    let candidate = painted_at(&ctx, &mut app, "b.txt");
+    click_at(&ctx, &mut app, candidate, egui::PointerButton::Primary, 1);
+    frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
+
+    frame_texts(&ctx, &mut app, ctrl_f());
+    frame_texts(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Text("long_name".to_owned())],
+    );
+    frames_until(
+        &ctx,
+        &mut app,
+        "drew the paired row under find",
+        |_, texts| texts.iter().any(|t| t == "b.txt") && texts.iter().any(|t| t == "1 match"),
+    );
+}

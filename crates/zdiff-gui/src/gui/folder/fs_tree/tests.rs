@@ -282,6 +282,7 @@ fn build_tolerant_from_states(
         filter,
         &KindTable::default(),
         tolerance,
+        &[],
         |rel_path, _| (states.get(rel_path).copied(), None),
         |_, _| None,
     )
@@ -464,6 +465,7 @@ fn build_with_likeness(
         &PathFilter::default(),
         &KindTable::default(),
         tolerance,
+        &[],
         |rel_path, _| {
             pairs
                 .iter()
@@ -656,6 +658,148 @@ fn a_file_facing_a_folder_is_different_without_a_compare() {
 
     assert_eq!(kind_at(&rows, "x"), "Different");
     assert!(pending_pairs(&rows, [Some(&left), Some(&right)]).is_empty());
+}
+
+fn pairable_trees() -> (TempDir, TempDir) {
+    let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+    write_files(
+        left.path(),
+        &[
+            ("file1.txt", "1"),
+            ("src/a.txt", "a"),
+            ("x/c.txt", "c"),
+            ("both.txt", "b"),
+        ],
+    );
+    write_files(
+        right.path(),
+        &[
+            ("file2.txt", "1"),
+            ("src/b.png", "a"),
+            ("y/d.txt", "c"),
+            ("both.txt", "b"),
+        ],
+    );
+    (left, right)
+}
+
+fn build_paired(
+    left: &FileSystemView,
+    right: &FileSystemView,
+    pairs: &[[&str; 2]],
+    states: &PairStates,
+) -> Vec<VisibleRowTwoFolderDiff> {
+    let pairs: Vec<[String; 2]> = pairs.iter().map(|pair| pair.map(str::to_owned)).collect();
+    FileSystemView::build_two_folder_diff_rows(
+        Some(left),
+        Some(right),
+        &PathFilter::default(),
+        &KindTable::default(),
+        &Tolerance::default(),
+        &pairs,
+        |rel_path, _| (states.get(rel_path).copied(), None),
+        |_, _| None,
+    )
+    .unwrap()
+}
+
+fn paired_rows(rows: &[VisibleRowTwoFolderDiff]) -> Vec<(&str, &'static str, Option<&str>)> {
+    rows.iter()
+        .map(|row| {
+            let paired_with = row.manually_paired_with.as_deref();
+            (
+                row.rel_path.as_str(),
+                state_kind(&row.diff_state),
+                paired_with,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_manual_pair_shows_two_one_sided_files_as_one_compared_row() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let states = PairStates::from([
+        ("file1.txt".to_owned(), PairState::Same),
+        ("both.txt".to_owned(), PairState::Same),
+    ]);
+
+    let rows = build_paired(&left, &right, &[["file1.txt", "file2.txt"]], &states);
+
+    assert_eq!(
+        paired_rows(&rows),
+        [
+            ("", "Different", None),
+            ("both.txt", "Same", None),
+            ("file1.txt", "Same", Some("file2.txt")),
+            ("src", "Different", None),
+            ("src/a.txt", "OnlyInFirst", None),
+            ("src/b.png", "OnlyInSecond", None),
+            ("x", "OnlyInFirst", None),
+            ("x/c.txt", "OnlyInFirst", None),
+            ("y", "OnlyInSecond", None),
+            ("y/d.txt", "OnlyInSecond", None),
+        ]
+    );
+    let file2 = right
+        .file_system
+        .find_path(right_dir.path().join("file2.txt"));
+    let paired = rows.iter().find(|row| row.rel_path == "file1.txt").unwrap();
+    assert_eq!(paired.diff_state.second(), file2);
+    let unknown = build_paired(
+        &left,
+        &right,
+        &[["file1.txt", "file2.txt"]],
+        &PairStates::new(),
+    );
+    assert_eq!(kind_at(&unknown, "file1.txt"), "Pending");
+}
+
+#[test]
+fn a_manual_pair_counts_in_its_folders_and_takes_each_sides_kind_and_the_left_place() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let states = PairStates::from([
+        ("src/a.txt".to_owned(), PairState::Same),
+        ("x/c.txt".to_owned(), PairState::Different),
+    ]);
+    let pairs = [["src/a.txt", "src/b.png"], ["x/c.txt", "y/d.txt"]];
+
+    let rows = build_paired(&left, &right, &pairs, &states);
+
+    let at = |rel_path: &str| rows.iter().find(|row| row.rel_path == rel_path).unwrap();
+    assert_eq!(kind_at(&rows, "src"), "Same");
+    assert_eq!(kind_at(&rows, "src/a.txt"), "Same");
+    assert_eq!(
+        at("src/a.txt").file_kinds,
+        [Some(FileKind::Text), Some(FileKind::Image)]
+    );
+    assert_eq!(kind_at(&rows, "x/c.txt"), "Different");
+    assert_eq!(at("x/c.txt").depth, 2);
+    assert_eq!(kind_at(&rows, "y"), "OnlyInSecond");
+    for gone in ["src/b.png", "y/d.txt"] {
+        assert!(rows.iter().all(|row| row.rel_path != gone), "{gone}");
+    }
+}
+
+#[test]
+fn a_pairing_of_anything_but_two_one_sided_files_is_ignored() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let unpaired = build_paired(&left, &right, &[], &PairStates::new());
+
+    let ignored = [
+        ["both.txt", "file2.txt"],
+        ["file1.txt", "both.txt"],
+        ["file1.txt", "gone.txt"],
+        ["x", "y"],
+        ["file2.txt", "file1.txt"],
+    ];
+    for pair in ignored {
+        let rows = build_paired(&left, &right, &[pair], &PairStates::new());
+        assert_eq!(rows, unpaired, "{pair:?}");
+    }
 }
 
 fn blacklist(text: &str) -> PathFilter {
@@ -1326,6 +1470,7 @@ fn rows_carry_each_sides_file_kind_from_the_table_and_none_for_folders() {
         &PathFilter::default(),
         &kinds,
         &Tolerance::default(),
+        &[],
         |_, _| (None, None),
         |_, _| None,
     )
@@ -1394,6 +1539,7 @@ fn rows_check_each_sides_uasset_files_and_carry_known_blueprints() {
         &PathFilter::default(),
         &KindTable::default(),
         &Tolerance::default(),
+        &[],
         |_, _| (None, None),
         |path, meta| {
             let path = path();
@@ -1437,6 +1583,7 @@ fn blueprint_results_patch_the_matching_side_of_the_rows() {
         &PathFilter::default(),
         &KindTable::default(),
         &Tolerance::default(),
+        &[],
         |_, _| (None, None),
         |_, _| None,
     )
@@ -2355,6 +2502,7 @@ fn next_and_prev_diff_skip_similar_files() {
         file_kinds: [None, None],
         blueprints: [false, false],
         folder_likeness: None,
+        manually_paired_with: None,
     };
     let rows = [
         row("", DiffState::Different(0, 0)),
@@ -2383,6 +2531,7 @@ fn next_and_prev_diff_skip_pending_files() {
         file_kinds: [None, None],
         blueprints: [false, false],
         folder_likeness: None,
+        manually_paired_with: None,
     };
     let rows = [
         row("", true, DiffState::Different(0, 0)),
@@ -2514,6 +2663,7 @@ fn anchor_rows(rel_paths: &[&str]) -> (Vec<VisibleRowTwoFolderDiff>, Vec<usize>)
             file_kinds: [None, None],
             blueprints: [false, false],
             folder_likeness: None,
+            manually_paired_with: None,
         })
         .collect();
     (rows, (1..rel_paths.len()).collect())

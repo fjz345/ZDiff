@@ -2,6 +2,7 @@ use super::*;
 
 pub struct TwoFolderTable<'a, 'b> {
     pub compare: &'a TreeCompare,
+    pub file_pairs: &'a mut FilePairs,
     pub likeness_bar: bool,
     pub tolerance: &'a Tolerance,
     pub table: &'a mut TreeTable,
@@ -238,6 +239,7 @@ pub fn draw_ui_folder_tree(
     let mut center_clicked_row = None;
     let mut center_double_clicked_row = None;
     let mut row_action = None;
+    let mut pair_edit = None;
     let mut chip_event = None;
 
     let (mut two_folder, pending_deletion, mut node_columns, mut extra_menu) = match mode {
@@ -249,6 +251,16 @@ pub fn draw_ui_folder_tree(
             ..
         } => (None, Some(pending_deletion), Some(columns), Some(row_menu)),
     };
+    let marked = two_folder
+        .as_ref()
+        .and_then(|t| t.file_pairs.marked())
+        .map(|(side, rel_path)| (side, rel_path.to_owned()));
+    let pairing = two_folder.is_some().then(|| Pairing {
+        rows: visible_rows,
+        marked: marked
+            .as_ref()
+            .map(|(side, rel_path)| (*side, rel_path.as_str())),
+    });
     let shown = shown_sides(two_folder.as_ref().is_some_and(|t| t.swapped));
     let (find_matcher, match_path, find_chip_query) =
         two_folder
@@ -295,6 +307,7 @@ pub fn draw_ui_folder_tree(
                     open_file,
                     find_matcher,
                     match_path,
+                    pairing,
                 }
             };
             let mut side_cell = |i: usize, side: usize, ui: &mut egui::Ui| {
@@ -324,6 +337,9 @@ pub fn draw_ui_folder_tree(
                 }
                 if cell.action.is_some() {
                     row_action = cell.action;
+                }
+                if cell.pair_edit.is_some() {
+                    pair_edit = cell.pair_edit;
                 }
             };
 
@@ -499,6 +515,9 @@ pub fn draw_ui_folder_tree(
     }
     if let Some(two_folder) = two_folder {
         two_folder.find.chip_event = chip_event;
+        if let Some(edit) = pair_edit {
+            two_folder.file_pairs.request(edit);
+        }
     }
 
     if let Some(entry) = toggle_row {

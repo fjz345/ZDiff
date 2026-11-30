@@ -78,7 +78,8 @@ pub(super) fn on_row_item_clicked(
                 message.error = Some(error);
                 return Some(message);
             };
-            let (left_name, right_name) = folder_labels(&entry.rel_path);
+            let (left_name, _) = folder_labels(entry.side_rel_path(0));
+            let (_, right_name) = folder_labels(entry.side_rel_path(1));
             let result = open_diff_tool(
                 &exe,
                 diff_tool,
@@ -498,12 +499,14 @@ pub(super) struct RowCell<'a> {
     pub(super) open_file: &'a OpenFileSettings,
     pub(super) find_matcher: Option<&'a Matcher>,
     pub(super) match_path: bool,
+    pub(super) pairing: Option<Pairing<'a>>,
 }
 
 pub(super) struct SideCell {
     pub(super) clicked: bool,
     pub(super) toggle: bool,
     pub(super) action: Option<RowAction>,
+    pub(super) pair_edit: Option<PairEdit>,
 }
 
 /// Draws one side of a row that `two_folder_cursor_rows` doesn't hide. `clicked` is a click
@@ -526,16 +529,18 @@ pub(super) fn render_side_cell(
         open_file,
         find_matcher,
         match_path,
+        pairing,
     } = *row;
+    let side_rel_path = entry.side_rel_path(side);
     let highlight = find_matcher.map_or_else(Vec::new, |matcher| {
         drawn_ranges(
             matcher,
             match_path,
-            &entry.rel_path,
+            side_rel_path,
             layout == RowLayout::RelPaths,
         )
     });
-    let rel_path = |shown: RowLayout| (layout == shown).then_some(entry.rel_path.as_str());
+    let rel_path = |shown: RowLayout| (layout == shown).then_some(side_rel_path);
     let flat_rel_path = rel_path(RowLayout::RelPaths);
     let list_rel_path = rel_path(RowLayout::FileList);
     let depth = if list_rel_path.is_some() {
@@ -607,6 +612,7 @@ pub(super) fn render_side_cell(
     // Labels take their own clicks, so the cell alone misses a right-click on the name.
     let response = label.map_or(cell.clone(), |label| cell | label);
     let mut action = None;
+    let mut pair_edit = None;
     let open_file_blocked =
         views[side].and_then(|view| open_file.blocked(view.file_system.content()));
     if let Some(menu) = row_menu(entries, menu_side, open_file_blocked) {
@@ -617,6 +623,10 @@ pub(super) fn render_side_cell(
             });
             let paths = [0, 1].map(|i| paths[i].as_deref());
             action = show_row_menu(ui, &menu, paths, menu_side);
+            if let Some(pairing) = pairing {
+                let pair = pair_menu(entry, menu_side, pairing);
+                pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
+            }
             if let (Some(extra_menu), Some(id)) = (extra_menu, ids[side]) {
                 extra_menu(ui, id);
             }
@@ -638,8 +648,11 @@ pub(super) fn render_side_cell(
         clicked: select || response.clicked() || response.secondary_clicked(),
         toggle,
         action,
+        pair_edit,
     }
 }
+
+const MANUAL_PAIR_GLYPH: &str = "🔗";
 
 pub(super) struct CenterCell {
     pub(super) clicked: bool,
@@ -705,6 +718,17 @@ pub(super) fn render_center_cell(
             CenterSlot::State => {
                 let symbol_rect =
                     egui::Rect::from_center_size(rect.center(), egui::vec2(width, body_height));
+                if entry.manually_paired_with.is_some() {
+                    let link_rect = egui::Rect::from_x_y_ranges(
+                        symbol_rect.center().x + 0.5 * body_height..=symbol_rect.right(),
+                        symbol_rect.y_range(),
+                    );
+                    let font = egui::TextStyle::Small.resolve(ui.style());
+                    let color = ui.visuals().text_color().gamma_multiply(opacity);
+                    paint_centered(ui, link_rect, MANUAL_PAIR_GLYPH, font, color);
+                    ui.interact(link_rect, ui.id().with(("pair", i)), egui::Sense::hover())
+                        .on_hover_text("Paired manually - right-click > Unpair");
+                }
                 let Some((symbol, role)) = diff_state_symbol(&entry.diff_state) else {
                     ui.put(symbol_rect, egui::Spinner::new().size(body_height))
                         .on_hover_text("not compared");

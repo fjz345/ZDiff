@@ -32,6 +32,7 @@ use zdiff_folder::{
 use crate::folder::{
     duplicate_files_pane::DuplicateFilesPane,
     export::{folder_diff_report, save_report},
+    file_pairs::FilePairs,
     folder_keymap::{self, FolderAction},
     fs_tree::{FileSystemView, RowsId, VisibleRowTwoFolderDiff, apply_blueprint_results},
     open_file::{self, OpenFileSettings},
@@ -111,6 +112,12 @@ pub struct FolderState {
     #[serde(default)]
     pub tolerance: Tolerance,
     #[serde(skip)]
+    two_folder_diff_rows_pairs: u64,
+    #[serde(skip)]
+    file_pairs: FilePairs,
+    #[serde(default)]
+    keep_file_pairs: bool,
+    #[serde(skip)]
     built_rows_cache: LruCache<BuiltRowsKey, Vec<VisibleRowTwoFolderDiff>>,
     #[serde(skip)]
     folder_find: FolderFind,
@@ -146,6 +153,7 @@ struct BuiltRowsKey {
     models: [Weak<FileSystemModel>; 2],
     path_filter: PathFilter,
     tolerance: Tolerance,
+    pairs: u64,
 }
 
 impl BuiltRowsKey {
@@ -160,6 +168,7 @@ impl PartialEq for BuiltRowsKey {
         self.same_models(other)
             && self.path_filter == other.path_filter
             && self.tolerance == other.tolerance
+            && self.pairs == other.pairs
     }
 }
 
@@ -174,13 +183,17 @@ impl FolderState {
             || self.two_folder_diff_rows_sort != self.tree_sort
             || self.two_folder_diff_rows_diff_filter != self.diff_filter
             || self.two_folder_diff_rows_tolerance != self.tolerance
+            || self.two_folder_diff_rows_pairs != self.file_pairs.version()
     }
 
     // Without a shown view the rebuild never records its inputs, so they would stay stale.
     fn rows_are_stale(&self) -> bool {
         let shown =
             self.file_system_model_1_view.is_some() || self.file_system_model_2_view.is_some();
-        shown && (self.rows_inputs_changed() || self.two_folder_diff_rows_find != self.find_applied)
+        shown
+            && (self.rows_inputs_changed()
+                || self.two_folder_diff_rows_find != self.find_applied
+                || self.file_pairs.has_requests())
     }
 
     /// Rebuilds the two-folder rows when they were dropped or the filter or sort changed since
@@ -190,6 +203,11 @@ impl FolderState {
             self.file_system_model_1_view.as_ref(),
             self.file_system_model_2_view.as_ref(),
         ]);
+        // After update_compare and before the rebuild's start replaces the job, so no result
+        // of the old pairing lands under a repaired left path.
+        for repaired_left in self.file_pairs.apply_requests() {
+            self.tree_compare.forget(&repaired_left);
+        }
         let measure_likeness = self.likeness_bar || self.tolerance.uses_likeness();
         let likeness_changed = self.tree_compare.set_likeness(measure_likeness);
         if self.rows_inputs_changed() {
@@ -208,6 +226,7 @@ impl FolderState {
                     ],
                     path_filter: self.path_filter.clone(),
                     tolerance: self.tolerance,
+                    pairs: self.file_pairs.version(),
                 };
                 self.built_rows_cache
                     .retain(|cached| cached.same_models(&key));
@@ -238,6 +257,7 @@ impl FolderState {
                 self.two_folder_diff_rows_sort = self.tree_sort;
                 self.two_folder_diff_rows_diff_filter = self.diff_filter;
                 self.two_folder_diff_rows_tolerance = self.tolerance;
+                self.two_folder_diff_rows_pairs = self.file_pairs.version();
                 log::info!(
                     "Two-folder rows rebuilt: {} rows",
                     self.two_folder_diff_visible_rows
@@ -349,6 +369,7 @@ impl FolderState {
             &self.path_filter,
             &KindTable::default(),
             &self.tolerance,
+            self.file_pairs.pairs(),
             |rel_path, nodes| {
                 (
                     compare.state_of(rel_path, nodes),
@@ -978,12 +999,21 @@ impl FolderView {
             &mut self.state.file_system_1_root_path,
             &mut self.state.file_system_2_root_path,
         ];
+        let mut changed = false;
         for (stored, root) in stored.into_iter().zip(roots) {
             let universal = |root: &Option<PathBuf>| root.as_deref().map(UniversalPath::from);
             if *stored != root && universal(stored) != universal(&root) {
                 *stored = root;
+                changed = true;
             }
         }
+        if changed && !self.state.keep_file_pairs {
+            self.state.file_pairs.clear();
+        }
+    }
+
+    pub fn keep_file_pairs_mut(&mut self) -> &mut bool {
+        &mut self.state.keep_file_pairs
     }
 
     pub fn side_error(&self, side: Side) -> Option<&str> {
@@ -1159,6 +1189,7 @@ impl FolderPanes {
             likeness_bar: &mut app_ctx.likeness_bar,
             tolerance: &mut app_ctx.tolerance,
             tree_compare: &app_ctx.tree_compare,
+            file_pairs: &mut app_ctx.file_pairs,
             find: &mut find_view,
             path_diff_view: &mut path_diff_view,
             keyboard_taken: self.polled.keyboard_taken,
@@ -1326,6 +1357,7 @@ mod tests {
         scan_progress_text, update_side_scan,
     };
     use crate::app::ZApp;
+    use crate::folder::file_pairs::PairEdit;
     use crate::folder::folder_keymap::FolderAction;
     use crate::folder::fs_tree::{DiffState, FileSystemView};
     use crate::folder::open_file::{FileOpener, OpenFileSettings};
@@ -1644,6 +1676,63 @@ mod tests {
         let restored: FolderState = serde_json::from_str(&json).unwrap();
 
         assert_eq!(restored.open_file, state.open_file);
+    }
+
+    fn paired_state() -> FolderState {
+        let mut state = FolderState::default();
+        let pair = ["a.txt", "b.txt"].map(str::to_owned);
+        state.file_pairs.request(PairEdit::Pair(pair));
+        state.file_pairs.apply_requests();
+        state
+    }
+
+    #[test]
+    fn the_keep_file_pairs_option_survives_a_restart_but_the_pairings_are_never_saved() {
+        let mut state = paired_state();
+        state.keep_file_pairs = true;
+
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: FolderState = serde_json::from_str(&json).unwrap();
+
+        assert!(restored.keep_file_pairs);
+        assert!(restored.file_pairs.pairs().is_empty());
+    }
+
+    #[test]
+    fn a_state_saved_before_the_keep_file_pairs_option_clears_them_with_the_roots() {
+        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+        json.as_object_mut()
+            .unwrap()
+            .remove("keep_file_pairs")
+            .unwrap();
+
+        let restored: FolderState = serde_json::from_value(json).unwrap();
+
+        assert!(!restored.keep_file_pairs);
+        assert!(!FolderState::default().keep_file_pairs);
+    }
+
+    #[test]
+    fn file_pairings_clear_when_a_root_changes_unless_kept() {
+        for keep in [false, true] {
+            let mut view = FolderView {
+                state: paired_state(),
+                ..FolderView::default()
+            };
+            view.state.keep_file_pairs = keep;
+            let roots = [Some(PathBuf::from("left")), Some(PathBuf::from("right"))];
+            view.set_roots(roots.clone());
+            view.state.file_pairs = paired_state().file_pairs;
+
+            view.set_roots(roots);
+            assert_eq!(view.state.file_pairs.pairs().len(), 1, "{keep}");
+            view.set_roots([Some(PathBuf::from("left")), Some(PathBuf::from("other"))]);
+            assert_eq!(
+                view.state.file_pairs.pairs().len(),
+                usize::from(keep),
+                "{keep}"
+            );
+        }
     }
 
     #[test]

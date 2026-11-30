@@ -8,6 +8,7 @@ use zdiff_folder::{external_diff_tool::DiffToolConfig, filter::PathFilter};
 
 use crate::folder::{
     duplicate_files_pane::DuplicateFilesPaneCtx,
+    file_pairs::FilePairs,
     folder_keymap::FolderAction,
     fs_tree::{FileSystemView, RowsId, VisibleRowTwoFolderDiff},
     open_file::OpenFileSettings,
@@ -90,6 +91,7 @@ pub struct TreeBehavior<'a, 'b> {
     pub likeness_bar: &'a mut bool,
     pub tolerance: &'a mut Tolerance,
     pub tree_compare: &'a TreeCompare,
+    pub file_pairs: &'a mut FilePairs,
     pub find: &'a mut TreeFindView<'b>,
     pub keyboard_taken: bool,
     pub actions: &'a [FolderAction],
@@ -109,6 +111,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
             likeness_bar: self.likeness_bar,
             tolerance: self.tolerance,
             tree_compare: self.tree_compare,
+            file_pairs: self.file_pairs,
             find: self.find,
             path_diff_view: self.path_diff_view,
             keyboard_taken: self.keyboard_taken,

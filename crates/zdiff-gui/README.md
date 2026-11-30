@@ -80,6 +80,7 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - Rebuilt rows (compare finished, sort, filters) keep the top row of the view in place, or its nearest shown folder
     - Compared rows are cached in memory per path filter and tolerance (last 6), so sort, diff only, flat and switching a filter or tolerance back skip the rebuild (about 130 ms down to 20 ms for 52,000 rows); a rescan or new compare results drop them
     - Right-click menu on rows (open diff, open file, set as root, set as Left/Right folder, open in Explorer, copy path)
+    - Manual file pairs: a file on one side only pairs with a differently named one on the other side (Pair With lists the same folder's, Mark for Pairing then Pair With reaches any folder), shown and compared as one row with a link mark until Unpair. Refresh keeps pairings, opening other folders clears them unless Options > Keep File Pairings Until the App Closes is on; they are never saved
     - Tree guide lines, folder tint, dimmed equal rows; the tree background follows the light or dark style (Style window: Table background)
     - File type tag column per side (`img`, `bin`, `BP` for Blueprint `.uasset`, ...)
     - Sort by Name or State, cursor with keyboard navigation, next/previous differing file

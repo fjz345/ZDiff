@@ -438,6 +438,13 @@ impl TreeCompare {
         self.cache.get(&side(nodes[0])?, &side(nodes[1])?)
     }
 
+    pub fn forget(&mut self, rel_path: &str) {
+        self.states.remove(rel_path);
+        self.cache.remove(rel_path);
+        self.likeness.remove(rel_path);
+        self.likeness_cache.remove(rel_path);
+    }
+
     pub fn likeness_of(&self, rel_path: &str, nodes: [&FsNode; 2]) -> Option<&PairLikeness> {
         if let Some(likeness) = self.likeness.get(rel_path) {
             return Some(likeness);
@@ -777,6 +784,16 @@ mod tests {
         right: &FileSystemView,
         tolerance: &Tolerance,
     ) -> Vec<VisibleRowTwoFolderDiff> {
+        build_paired(compare, left, right, tolerance, &[])
+    }
+
+    fn build_paired(
+        compare: &mut TreeCompare,
+        left: &FileSystemView,
+        right: &FileSystemView,
+        tolerance: &Tolerance,
+        pairs: &[[String; 2]],
+    ) -> Vec<VisibleRowTwoFolderDiff> {
         compare.retain_for([Some(left), Some(right)]);
         FileSystemView::build_two_folder_diff_rows(
             Some(left),
@@ -784,6 +801,7 @@ mod tests {
             &PathFilter::default(),
             &KindTable::default(),
             tolerance,
+            pairs,
             |rel_path, nodes| {
                 (
                     compare.state_of(rel_path, nodes),
@@ -985,6 +1003,46 @@ mod tests {
                 ("sub/c.txt", "Same"),
             ]
         );
+    }
+
+    fn compare_paired(
+        compare: &mut TreeCompare,
+        left: &FileSystemView,
+        right: &FileSystemView,
+        pair: [&str; 2],
+    ) -> (&'static str, &'static str) {
+        let pairs = [pair.map(str::to_owned)];
+        let rows = build_paired(compare, left, right, &Tolerance::default(), &pairs);
+        let before = state_at(&rows, pair[0]);
+        compare.start(&rows, [Some(left), Some(right)], Instant::now());
+        if compare.is_comparing() {
+            poll_until_finished(compare);
+        }
+        let rows = build_paired(compare, left, right, &Tolerance::default(), &pairs);
+        (before, state_at(&rows, pair[0]))
+    }
+
+    #[test]
+    fn a_left_file_paired_anew_is_compared_again_even_against_a_file_of_the_same_size_and_time() {
+        let (left_dir, right_dir) = (tempdir().unwrap(), tempdir().unwrap());
+        write_files(left_dir.path(), &[("file1.txt", "same")]);
+        write_files(
+            right_dir.path(),
+            &[("file2.txt", "same"), ("file3.txt", "diff")],
+        );
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        for name in ["file2.txt", "file3.txt"] {
+            set_modified(&right_dir.path().join(name), time);
+        }
+        let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+        let mut compare = TreeCompare::default();
+
+        let first = compare_paired(&mut compare, &left, &right, ["file1.txt", "file2.txt"]);
+        compare.forget("file1.txt");
+        let second = compare_paired(&mut compare, &left, &right, ["file1.txt", "file3.txt"]);
+
+        assert_eq!(first, ("Pending", "Same"));
+        assert_eq!(second, ("Pending", "Different"));
     }
 
     #[test]

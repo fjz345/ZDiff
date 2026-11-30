@@ -236,6 +236,10 @@ impl PairCompareCache {
         self.entries.insert(left.rel_path.to_owned(), cached, bytes);
     }
 
+    pub fn remove(&mut self, left_rel_path: &str) {
+        self.entries.remove(left_rel_path);
+    }
+
     /// Read errors are not cached, so the next compare of the pair retries it.
     pub fn compare(
         &mut self,

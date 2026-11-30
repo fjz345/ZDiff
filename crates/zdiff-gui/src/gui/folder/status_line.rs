@@ -141,6 +141,7 @@ mod tests {
             file_kinds: [None, None],
             blueprints: [false, false],
             folder_likeness: None,
+            manually_paired_with: None,
         }
     }
 
@@ -272,6 +273,7 @@ mod tests {
                     &PathFilter::default(),
                     &KindTable::default(),
                     tolerance,
+                    &[],
                     |rel_path, _| (states.get(rel_path).copied(), None),
                     |_, _| None,
                 )
