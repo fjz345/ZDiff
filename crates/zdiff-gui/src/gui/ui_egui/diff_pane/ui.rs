@@ -270,7 +270,7 @@ impl FileDiffPane {
                 });
                 pin_input.forget_on_path_change([&ctx.file_source_path, &ctx.file_target_path]);
                 toolbar_group(ui, |ui| {
-                    pins_ui(ui, pin_input, ctx.pins, ctx.pins_stale, ctx.pins_request, ctx.diff_ctx);
+                    pins_ui(ui, pin_input, ctx.pins, ctx.pins_stale, ctx.dialog_open, ctx.pins_request, ctx.diff_ctx);
                 });
                 toolbar_end(ui, |ui| {
                     if side_viewers.is_none() {

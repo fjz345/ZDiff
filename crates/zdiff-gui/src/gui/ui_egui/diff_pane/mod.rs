@@ -181,6 +181,7 @@ pub struct FileDiffPaneCtx<'a> {
     pub open_file_request: &'a mut Option<ActiveSide>,
     pub pins: &'a [Pin],
     pub pins_stale: bool,
+    pub dialog_open: bool,
     /// The whole pin list after an add, remove or clear.
     pub pins_request: &'a mut Option<Vec<Pin>>,
     pub revert_request: &'a mut Option<RevertRequest>,

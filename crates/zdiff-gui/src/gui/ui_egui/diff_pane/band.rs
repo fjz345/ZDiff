@@ -49,7 +49,10 @@ pub(super) fn block_action_text(toggle: BlockToggle, block: &RowBlock) -> (Strin
         ),
         BlockToggle::Collapse => (
             "collapse".to_owned(),
-            format!("Collapse {} lines", block.total()),
+            match block.total() {
+                1 => "Collapse 1 line".to_owned(),
+                lines => format!("Collapse {lines} lines"),
+            },
         ),
     }
 }

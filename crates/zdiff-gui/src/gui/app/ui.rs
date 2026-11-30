@@ -159,6 +159,8 @@ impl ZApp {
 
             ui.separator();
 
+            // Taken before the popups: the Esc that closes Find must not also reach the pane.
+            let dialog_open = *find_open || *goto_open || self.pending_p4_edit.is_some();
             let timed = frame_stats::scope("Goto and find popups");
             let mut goto_window_open = *goto_open;
             show_custom_popup(ctx, &mut goto_window_open, "Goto", true, |ui| {
@@ -342,6 +344,7 @@ impl ZApp {
                     conflict_cursor: &mut conflict_cursor,
                     pins: &pins,
                     pins_stale: diff_processor.pins_stale(),
+                    dialog_open,
                     pins_request: &mut pins_request,
                     find_cursor: &mut find_cursor,
                     find_matchers: find_matchers.each_ref().map(Option::as_ref),

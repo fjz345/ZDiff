@@ -137,6 +137,7 @@ pub(super) fn pins_ui(
     input: &mut PinInput,
     pins: &[Pin],
     pins_stale: bool,
+    dialog_open: bool,
     pins_request: &mut Option<Vec<Pin>>,
     diff_ctx: Option<&MinimalDiffCtx>,
 ) {
@@ -167,7 +168,8 @@ pub(super) fn pins_ui(
         if entered {
             [left, right][other(side) as usize].request_focus();
         }
-        let escaped = !egui::Popup::is_any_open(ui.ctx())
+        let escaped = !dialog_open
+            && !egui::Popup::is_any_open(ui.ctx())
             && ui.input(|i| i.key_pressed(egui::Key::Escape));
         if ui.button("Cancel").on_hover_text("Cancel the pin (Esc)").clicked() || escaped {
             *input = PinInput::default();
