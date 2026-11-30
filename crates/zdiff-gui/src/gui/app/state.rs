@@ -269,6 +269,9 @@ impl AppStateCtx {
         let sides = [self.file_1.get_full_path(), self.file_2.get_full_path()]
             .map(absolute_side)
             .map(|path| (self.remember_last_paths && !path.is_temp(temp_root)).then_some(path));
+        if self.remember_last_paths && sides.iter().flatten().all(UniversalPath::is_empty) {
+            return;
+        }
         self.last_paths = sides
             .each_ref()
             .map(|side| side.as_ref().map(ToString::to_string).unwrap_or_default());
@@ -1274,6 +1277,51 @@ mod tests {
 
         let mut restored = saved_and_started(&mut app_with_sides([kept.clone(), gone]), &[]);
         assert_eq!(side_paths(&mut restored), [kept, UniversalPath::default()]);
+    }
+
+    #[test]
+    fn a_merge_or_temp_copy_session_keeps_the_last_sides() {
+        let dir = outside_the_os_temp_dir();
+        let last = ["a.txt", "b.txt"].map(|name| written(dir.path(), name));
+        let temp = tempfile::tempdir().unwrap();
+        let [base, theirs, yours, output, left, right] =
+            ["base", "theirs", "yours", "output", "left", "right"]
+                .map(|name| written(temp.path(), name).to_string());
+        let folder = temp.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        let folder = folder.to_str().unwrap();
+        let merge: &[&str] = &[&base, &theirs, &yours, &output];
+        let sessions: [&[&str]; 3] = [merge, &[&left, &right], &[folder]];
+
+        for session in sessions {
+            let mut session = saved_and_started(&mut app_with_sides(last.clone()), session);
+            let mut restored = saved_and_started(&mut session, &[]);
+            assert_eq!(side_paths(&mut restored), last);
+        }
+
+        let mut depot = ZApp::new();
+        depot.launch(["--folder", "//depot/a", "//depot/b"].map(Into::into).to_vec());
+        let mut session = saved_and_started(&mut depot, merge);
+        assert!(session.merge.is_some());
+        assert!(saved_and_started(&mut session, &[]).resolve_folder_pair());
+    }
+
+    #[test]
+    fn a_session_with_a_real_side_replaces_the_last_sides_and_reopening_off_forgets_them() {
+        let dir = outside_the_os_temp_dir();
+        let [a, b] = ["a.txt", "b.txt"].map(|name| written(dir.path(), name));
+        let temp = tempfile::tempdir().unwrap();
+        let copy = written(temp.path(), "p4_copy.txt").to_string();
+        let mut session =
+            saved_and_started(&mut app_with_sides([a.clone(), b]), &[&copy, &a.to_string()]);
+
+        let mut restored = saved_and_started(&mut session, &[]);
+
+        assert_eq!(side_paths(&mut restored), [UniversalPath::default(), a]);
+        let state = restored.state.as_mut().unwrap().ctx_mut();
+        state.remember_last_paths = false;
+        state.remember_paths(&std::env::temp_dir());
+        assert_eq!(state.last_paths, [String::new(), String::new()]);
     }
 
     #[test]
