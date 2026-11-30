@@ -31,6 +31,7 @@ use zdiff_folder::{
 
 use zcommon::style::{Rgba8, Role};
 use zcommon_ui::h_scroll::text_width;
+use zcommon_ui::keymap::Keymap;
 use zcommon_ui::pane::{error_state, loading_state};
 use zcommon_ui::style_window::role_color;
 use zcommon_ui::table::{Rows, Split, SplitColumn, SplitTable};

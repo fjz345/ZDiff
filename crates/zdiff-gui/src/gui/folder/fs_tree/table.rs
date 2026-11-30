@@ -18,7 +18,7 @@ pub enum TreeMode<'a, 'b> {
     SingleSide {
         pending_deletion: &'a HashSet<FsNodeId>,
         columns: Vec<NodeColumn<'a>>,
-        /// Items appended to a row's right-click menu.
+        /// Items added to a row's right-click menu.
         row_menu: &'a mut RowMenuItems<'a>,
         /// The caller moved the cursor.
         scroll_to_cursor: bool,
@@ -47,6 +47,7 @@ pub struct FolderTreeCtx<'a> {
     pub sort: &'a mut TreeSort,
     pub keyboard_taken: bool,
     pub actions: &'a [FolderAction],
+    pub open_keys: Option<&'a Keymap<FolderAction>>,
     pub diff_filter: DiffFilter,
     pub scanning: bool,
     pub scan_error: Option<&'a str>,
@@ -72,6 +73,7 @@ pub fn draw_ui_folder_tree(
         sort,
         keyboard_taken,
         actions,
+        open_keys,
         diff_filter,
         scanning,
         scan_error,
@@ -325,6 +327,7 @@ pub fn draw_ui_folder_tree(
                         shown,
                     }),
                     pairing,
+                    open_keys,
                 }
             };
             let mut side_cell = |i: usize, side: usize, ui: &mut egui::Ui| {

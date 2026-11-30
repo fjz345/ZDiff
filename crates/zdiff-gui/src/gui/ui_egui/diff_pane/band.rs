@@ -77,10 +77,29 @@ pub(super) fn block_menu(
     request: &mut BlockRequest,
 ) {
     for toggle in block_actions(block, shown_rows) {
-        if ui.button(block_action_text(toggle, block).1).clicked() {
+        let hover = block_action_text(toggle, block).1;
+        if ui
+            .button(block_menu_label(toggle, block))
+            .on_hover_text(hover)
+            .clicked()
+        {
             *request = Some((block.key, toggle));
             ui.close();
         }
+    }
+}
+
+fn block_menu_label(toggle: BlockToggle, block: &RowBlock) -> String {
+    let lines = |count: usize| match count {
+        1 => "1 Line".to_owned(),
+        count => format!("{count} Lines"),
+    };
+    match toggle {
+        BlockToggle::ExpandDown => format!("Expand {EXPAND_STEP} Lines Down"),
+        BlockToggle::ExpandUp => format!("Expand {EXPAND_STEP} Lines Up"),
+        BlockToggle::ExpandToScope => "Expand to Scope".to_owned(),
+        BlockToggle::Expand => format!("Expand All {}", lines(block.hidden)),
+        BlockToggle::Collapse => format!("Collapse {}", lines(block.total())),
     }
 }
 

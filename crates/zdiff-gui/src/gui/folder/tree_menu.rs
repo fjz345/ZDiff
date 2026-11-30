@@ -4,8 +4,9 @@ use std::{
 };
 
 use eframe::egui;
+use zcommon_ui::keymap::Keymap;
 
-use crate::folder::roots::Side;
+use crate::folder::{folder_keymap::FolderAction, roots::Side};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
@@ -84,15 +85,26 @@ pub fn show_row_menu(
     menu: &RowMenu,
     paths: [Option<&Path>; 2],
     clicked: Side,
+    open_keys: Option<&Keymap<FolderAction>>,
+    row_items: impl FnOnce(&mut egui::Ui),
 ) -> Option<RowAction> {
     let mut action = None;
-    let mut item = |ui: &mut egui::Ui, item: Item, text: &str, on_click: &dyn Fn() -> RowAction| {
+    let mut item = |ui: &mut egui::Ui,
+                    item: Item,
+                    text: &str,
+                    shortcut: Option<FolderAction>,
+                    on_click: &dyn Fn() -> RowAction| {
+        let mut button = egui::Button::new(text);
+        let shortcut = shortcut.zip(open_keys);
+        if let Some(shortcut) = shortcut.and_then(|(action, keys)| keys.first_shortcut_text(action)) {
+            button = button.shortcut_text(shortcut);
+        }
         let response = match item {
             Item::Hidden => return,
             Item::Disabled(reason) => ui
-                .add_enabled(false, egui::Button::new(text))
+                .add_enabled(false, button)
                 .on_disabled_hover_text(reason),
-            Item::Enabled => ui.button(text),
+            Item::Enabled => ui.add(button),
         };
         if response.clicked() {
             action = Some(on_click());
@@ -106,21 +118,27 @@ pub fn show_row_menu(
         path.expect("the menu only offers items for sides that exist")
             .to_path_buf()
     };
-    item(ui, menu.open_diff, "Open Diff", &|| RowAction::OpenDiff);
-    item(ui, menu.open_file, "Open File", &|| RowAction::OpenFile);
-    item(ui, menu.set_as_root, "Set as root", &|| {
+    item(ui, menu.open_diff, "Open Diff", Some(FolderAction::OpenDiff), &|| {
+        RowAction::OpenDiff
+    });
+    item(ui, menu.open_file, "Open File", Some(FolderAction::OpenFile), &|| {
+        RowAction::OpenFile
+    });
+    item(ui, menu.set_as_root, "Open Folder Pair", None, &|| {
         RowAction::SetRoots([path(Side::Folder1), path(Side::Folder2)])
     });
-    item(ui, menu.set_as_folder, "Set as Left Folder", &|| {
+    item(ui, menu.set_as_folder, "Open as Left Folder", None, &|| {
         RowAction::SetRoot(Side::Folder1, path(clicked))
     });
-    item(ui, menu.set_as_folder, "Set as Right Folder", &|| {
+    item(ui, menu.set_as_folder, "Open as Right Folder", None, &|| {
         RowAction::SetRoot(Side::Folder2, path(clicked))
     });
-    item(ui, menu.open_in_explorer, FILE_MANAGER.label(), &|| {
+    row_items(ui);
+    ui.separator();
+    item(ui, menu.open_in_explorer, FILE_MANAGER.label(), None, &|| {
         RowAction::OpenInExplorer(path(clicked))
     });
-    item(ui, menu.copy_path, "Copy path", &|| {
+    item(ui, menu.copy_path, "Copy Path", None, &|| {
         RowAction::CopyPath(path(clicked))
     });
     action
@@ -157,7 +175,7 @@ const FILE_MANAGER: FileManager = if cfg!(windows) {
 impl FileManager {
     fn label(self) -> &'static str {
         match self {
-            FileManager::Explorer => "Open in Explorer",
+            FileManager::Explorer => "Show in Explorer",
             FileManager::Finder => "Show in Finder",
             FileManager::XdgOpen => "Open in File Manager",
         }

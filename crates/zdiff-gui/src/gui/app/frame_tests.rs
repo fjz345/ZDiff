@@ -1372,3 +1372,39 @@ fn a_file_paired_from_its_folders_candidates_draws_its_find_matches_on_the_left_
         |_, texts| texts.iter().any(|t| t == "b.txt") && texts.iter().any(|t| t == "1 match"),
     );
 }
+
+#[test]
+fn right_clicking_a_line_number_opens_the_same_menu_as_its_code() {
+    let dir = tempdir().unwrap();
+    let paths = write_pair(dir.path(), "txt", b"alpha\nbravo\n", b"alpha\ncharlie\n");
+    let code = |painted: &[(String, egui::Pos2)]| {
+        painted
+            .iter()
+            .find(|(text, _)| text == "charlie")
+            .expect("the changed line is painted")
+            .1
+    };
+    let line_number = |painted: &[(String, egui::Pos2)]| {
+        let code = code(painted);
+        painted
+            .iter()
+            .filter(|(text, pos)| text == "2" && (pos.y - code.y).abs() < 1.0 && pos.x < code.x)
+            .map(|(_, pos)| *pos)
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .expect("the line number is painted left of its code")
+    };
+    let menu_texts = |at: &dyn Fn(&[(String, egui::Pos2)]) -> egui::Pos2| {
+        let (ctx, mut app) = loaded_app(&paths, |_| {});
+        let before = painted_texts(&ctx, &mut app, Vec::new());
+        click_at(&ctx, &mut app, at(&before), egui::PointerButton::Secondary, 1);
+        let mut opened = frame_texts(&ctx, &mut app, Vec::new());
+        opened.retain(|text| {
+            !text.contains(" fps") && !before.iter().any(|(painted, _)| painted == text)
+        });
+        opened
+    };
+
+    let from_code = menu_texts(&code);
+    assert!(!from_code.is_empty(), "right-clicking the code opened no menu");
+    assert_eq!(menu_texts(&line_number), from_code);
+}

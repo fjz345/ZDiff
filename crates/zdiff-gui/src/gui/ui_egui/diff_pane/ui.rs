@@ -1124,10 +1124,7 @@ impl FileDiffPane {
                                                         let Some((diff_ctx, hunk)) = hunk else {
                                                             return;
                                                         };
-                                                        let hover = match target {
-                                                            RevertTarget::Left => "Replace this hunk in the left file with the right side",
-                                                            RevertTarget::Right => "Replace this hunk in the right file with the left side",
-                                                        };
+                                                        let (_, hover) = revert_texts(target);
                                                         if revert::check_revert(diff_ctx, target, &temp_root).is_ok()
                                                             && ui.put(slot, egui::Button::new(label)).on_hover_text(hover).clicked()
                                                         {

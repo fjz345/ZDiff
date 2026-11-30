@@ -3,7 +3,7 @@ use std::{collections::HashMap, path::PathBuf};
 use eframe::egui::{self};
 use serde::{Deserialize, Serialize};
 use zcommon::hash::HashService;
-use zcommon_ui::pane::toolbar_group;
+use zcommon_ui::{keymap::Keymap, pane::toolbar_group};
 use zdiff_folder::{external_diff_tool::DiffToolConfig, filter::PathFilter};
 
 use crate::folder::{
@@ -96,6 +96,7 @@ pub struct TreeBehavior<'a, 'b> {
     pub find: &'a mut TreeFindView<'b>,
     pub keyboard_taken: bool,
     pub actions: &'a [FolderAction],
+    pub keymap: &'a Keymap<FolderAction>,
     pub view_request: &'a mut Option<ViewChoice>,
 }
 
@@ -118,6 +119,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
             path_diff_view: self.path_diff_view,
             keyboard_taken: self.keyboard_taken,
             actions: self.actions,
+            keymap: self.keymap,
             view_request: self.view_request,
         }
     }
@@ -140,6 +142,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
             conflict_map: self.conflict_map,
             conflict_map_resolved: self.conflict_map_resolved,
             actions: self.actions,
+            keymap: self.keymap,
             view_request: self.view_request,
         }
     }

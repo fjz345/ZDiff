@@ -110,7 +110,7 @@ pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
     if ui
         .button(format!("Pin {tag} to..."))
         .on_hover_text(format!(
-            "Then right-click a {other_name} line, or type it in the Pin field"
+            "Then right-click a line on the {other_name}, or type its number in the Pin field"
         ))
         .clicked()
     {
@@ -131,13 +131,14 @@ pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
     };
     if let Some(file) = file {
         ui.separator();
-        if ui.button("Copy line").clicked() {
+        if ui.button("Copy Line").clicked() {
             let text = line_text(&file.contents, &file.metadata.line_starts, at.line);
             ui.ctx().copy_text(text.unwrap_or_default().to_owned());
             ui.close();
         }
-        if ui.button("Copy path:line").clicked() {
-            ui.ctx().copy_text(format!("{}:{shown}", file.path));
+        let path_line = format!("{}:{shown}", file.path);
+        if ui.button("Copy Path:Line").on_hover_text(&path_line).clicked() {
+            ui.ctx().copy_text(path_line);
             ui.close();
         }
     }
@@ -145,28 +146,32 @@ pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
     let Some(hunk) = revert::hunk_containing(&ctx.diff_ctx.precomputed_diffs, at.diff_row) else {
         return;
     };
-    let targets = [
-        (RevertTarget::Left, ActiveSide::Left),
-        (RevertTarget::Right, ActiveSide::Right),
-    ];
-    let mut separated = false;
-    for (target, side) in targets {
-        let label = format!(
-            "Replace this hunk in the {} file with the {} side",
-            side_name(side),
-            side_name(other(side))
-        );
-        if revert::check_revert(ctx.diff_ctx, target, ctx.temp_root).is_err() {
-            continue;
-        }
-        if !separated {
-            ui.separator();
-            separated = true;
-        }
-        if ui.button(label).clicked() {
+    ui.separator();
+    for target in [RevertTarget::Left, RevertTarget::Right] {
+        let (label, hover) = revert_texts(target);
+        let response = match revert::check_revert(ctx.diff_ctx, target, ctx.temp_root) {
+            Ok(()) => ui.button(label).on_hover_text(hover),
+            Err(refusal) => ui
+                .add_enabled(false, egui::Button::new(label))
+                .on_disabled_hover_text(format!("Unavailable: {refusal}")),
+        };
+        if response.clicked() {
             *ctx.revert_request = Some(RevertRequest { hunk, target });
             ui.close();
         }
+    }
+}
+
+pub(super) fn revert_texts(target: RevertTarget) -> (&'static str, &'static str) {
+    match target {
+        RevertTarget::Left => (
+            "Revert Left Hunk",
+            "Replace this hunk in the left file with the right side. Edits the file on disk.",
+        ),
+        RevertTarget::Right => (
+            "Revert Right Hunk",
+            "Replace this hunk in the right file with the left side. Edits the file on disk.",
+        ),
     }
 }
 

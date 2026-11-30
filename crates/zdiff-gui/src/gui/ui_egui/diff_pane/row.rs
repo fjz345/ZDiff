@@ -221,7 +221,11 @@ impl FileDiffPane {
                     ),
                 );
                 let response = ui.allocate_rect(hit_rect, egui::Sense::click_and_drag());
-                code_hit = Some(response.clone());
+                let gutter_rect =
+                    egui::Rect::from_x_y_ranges(rect.left()..=text_left, hit_rect.y_range());
+                let gutter_hit =
+                    ui.interact(gutter_rect, response.id.with("gutter"), egui::Sense::click());
+                code_hit = Some(response.union(gutter_hit));
                 let text_color = ui.style().visuals.text_color();
                 if selectable {
                     let marker = if tokens.iter().all(|(_, _, is_ghost)| *is_ghost) {

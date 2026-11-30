@@ -221,11 +221,18 @@ pub fn show_pair_menu(
         });
     }
     if let Some(marked) = &menu.pair_with_marked
-        && ui.button(format!("Pair With {marked}")).clicked()
+        && ui
+            .button(format!("Pair With {}", file_name(marked)))
+            .on_hover_text(marked)
+            .clicked()
     {
         edit = Some(pair_with(marked));
     }
-    if ui.button("Mark for Pairing").clicked() {
+    if ui
+        .button("Mark for Pairing")
+        .on_hover_text("Then right-click a one-sided file on the other side, in any folder")
+        .clicked()
+    {
         edit = Some(PairEdit::Mark(clicked, rel_path.to_owned()));
     }
     edit

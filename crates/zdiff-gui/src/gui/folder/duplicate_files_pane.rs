@@ -14,6 +14,7 @@ use zcommon::hash::Blake3Hash;
 use zcommon::hash::HashService;
 use zcommon::job::Job;
 use zcommon_ui::common::show_custom_popup;
+use zcommon_ui::keymap::{Keymap, menu_item};
 use zcommon_ui::pane::ZAppPane;
 use zcommon_ui::pane::empty_state;
 use zcommon_ui::pane::loading_state;
@@ -678,6 +679,7 @@ pub struct DuplicateFilesPaneCtx<'a, 'b> {
     pub conflict_map: &'a mut HashMap<String, Vec<PathBuf>>,
     pub conflict_map_resolved: &'a mut HashMap<String, PathBuf>,
     pub actions: &'a [FolderAction],
+    pub keymap: &'a Keymap<FolderAction>,
     pub view_request: &'a mut Option<ViewChoice>,
 }
 
@@ -1240,6 +1242,7 @@ impl DuplicateFilesPane {
             let root = view_root(Some(view)).expect("a view has a root");
             let groups = current_groups(&self.groups, view, ctx.path_filter);
             let keepers = &*ctx.conflict_map_resolved;
+            let keymap = ctx.keymap;
             let mut group_cell = |ui: &mut egui::Ui, node_id: FsNodeId| {
                 let cell = groups
                     .and_then(|groups| groups.cell(node_id, keepers, &pending_deletion.paths));
@@ -1272,10 +1275,10 @@ impl DuplicateFilesPane {
                 };
                 ui.separator();
                 let text = match item {
-                    KeepItem::Keep => "Keep this",
-                    KeepItem::DontKeep => "Don't keep",
+                    KeepItem::Keep => "Keep This",
+                    KeepItem::DontKeep => "Don't Keep",
                 };
-                if ui.button(text).clicked() {
+                if menu_item(ui, text, keymap, FolderAction::KeepThis).clicked() {
                     keep_clicked = Some(node_id);
                 }
             };
@@ -1295,6 +1298,8 @@ impl DuplicateFilesPane {
                     sort: ctx.tree_sort,
                     keyboard_taken: ctx.keyboard_taken,
                     actions: &[],
+                    // This pane ignores OpenDiff and OpenFile, so their keys get no menu hint.
+                    open_keys: None,
                     diff_filter: ctx.duplicates_filter.diff_filter(),
                     scanning: ctx.path_diff_view.scanning,
                     scan_error: None,
@@ -1624,6 +1629,7 @@ mod tests {
                 conflict_map: &mut self.conflict_map,
                 conflict_map_resolved: &mut self.conflict_map_resolved,
                 actions: &self.actions,
+                keymap: &Keymap::default(),
                 view_request: &mut None,
             };
             f(&mut ctx)

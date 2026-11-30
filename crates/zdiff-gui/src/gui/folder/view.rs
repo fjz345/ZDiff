@@ -1204,6 +1204,7 @@ impl FolderPanes {
             path_diff_view: &mut path_diff_view,
             keyboard_taken: self.polled.keyboard_taken,
             actions: &self.polled.actions,
+            keymap: &app_ctx.keymap,
             view_request: &mut view_request,
         };
 

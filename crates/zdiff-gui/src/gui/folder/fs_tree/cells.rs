@@ -505,6 +505,7 @@ pub(super) struct RowCell<'a> {
     pub(super) match_path: bool,
     pub(super) meta: Option<RowMeta>,
     pub(super) pairing: Option<Pairing<'a>>,
+    pub(super) open_keys: Option<&'a Keymap<FolderAction>>,
 }
 
 #[derive(Clone, Copy)]
@@ -638,6 +639,7 @@ pub(super) fn render_side_cell(
         match_path,
         meta,
         pairing,
+        open_keys,
     } = *row;
     let side_rel_path = entry.side_rel_path(side);
     let highlight = find_matcher.map_or_else(Vec::new, |matcher| {
@@ -753,14 +755,15 @@ pub(super) fn render_side_cell(
                 Some(view.file_system.path(id))
             });
             let paths = [0, 1].map(|i| paths[i].as_deref());
-            action = show_row_menu(ui, &menu, paths, menu_side);
-            if let Some(pairing) = pairing {
-                let pair = pair_menu(entry, menu_side, pairing);
-                pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
-            }
-            if let (Some(extra_menu), Some(id)) = (extra_menu, ids[side]) {
-                extra_menu(ui, id);
-            }
+            action = show_row_menu(ui, &menu, paths, menu_side, open_keys, |ui| {
+                if let Some(pairing) = pairing {
+                    let pair = pair_menu(entry, menu_side, pairing);
+                    pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
+                }
+                if let (Some(extra_menu), Some(id)) = (extra_menu, ids[side]) {
+                    extra_menu(ui, id);
+                }
+            });
         });
     }
     // The menu's click comes frames after the right-click, so only this cell still knows the row.

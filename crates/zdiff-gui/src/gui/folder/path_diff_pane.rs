@@ -4,6 +4,7 @@ use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
 use zcommon::presets::{BuiltinPreset, UserPresets};
 use zcommon_ui::{
+    keymap::Keymap,
     pane::{ZAppPane, options_menu_button, toolbar, toolbar_group},
     presets::presets_menu,
     toggle::{TOGGLE_BUTTON_SIZE, toggle_button},
@@ -53,6 +54,7 @@ pub struct PathDiffPaneCtx<'a, 'b> {
     /// for the cursor.
     pub keyboard_taken: bool,
     pub actions: &'a [FolderAction],
+    pub keymap: &'a Keymap<FolderAction>,
     pub view_request: &'a mut Option<ViewChoice>,
 }
 
@@ -286,6 +288,7 @@ impl PathDiffPane {
                 sort: ctx.tree_sort,
                 keyboard_taken: ctx.keyboard_taken,
                 actions: ctx.actions,
+                open_keys: Some(ctx.keymap),
                 diff_filter: *ctx.diff_filter,
                 scanning: ctx.path_diff_view.scanning,
                 scan_error: ctx.path_diff_view.scan_error.as_deref(),
