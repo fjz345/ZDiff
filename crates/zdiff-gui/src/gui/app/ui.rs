@@ -341,6 +341,7 @@ impl ZApp {
                     highlight_side,
                     conflict_cursor: &mut conflict_cursor,
                     pins: &pins,
+                    pins_stale: diff_processor.pins_stale(),
                     pins_request: &mut pins_request,
                     find_cursor: &mut find_cursor,
                     find_matchers: find_matchers.each_ref().map(Option::as_ref),

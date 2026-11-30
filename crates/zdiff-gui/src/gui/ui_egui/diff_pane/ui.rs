@@ -268,8 +268,9 @@ impl FileDiffPane {
                         None => {}
                     }
                 });
+                pin_input.forget_on_path_change([&ctx.file_source_path, &ctx.file_target_path]);
                 toolbar_group(ui, |ui| {
-                    pins_ui(ui, pin_input, ctx.pins, ctx.pins_request, ctx.diff_ctx);
+                    pins_ui(ui, pin_input, ctx.pins, ctx.pins_stale, ctx.pins_request, ctx.diff_ctx);
                 });
                 toolbar_end(ui, |ui| {
                     if side_viewers.is_none() {
@@ -780,6 +781,7 @@ impl FileDiffPane {
                                         }
                                     };
                                     let shown_pins = ctx.diff_ctx.map_or(&[][..], shown_pins);
+                                    let pending = text_diff.and_then(|_| pending_pin(pin_input));
                                     let symbol_colors = [
                                         role_color(&egui_ctx, SharedRole::DeleteText),
                                         role_color(&egui_ctx, SharedRole::InsertText),
@@ -904,11 +906,11 @@ impl FileDiffPane {
                                                             }
                                                         });
                                                     }
-                                                    if is_pinned(shown_pins, u.side, content) {
+                                                    if let Some(mark) = pin_mark(shown_pins, pending, u.side, content) {
                                                         let cell_ui = ui.new_child(
                                                             UiBuilder::new().max_rect(unscrolled_cell(ui)),
                                                         );
-                                                        paint_pin_marker(&cell_ui);
+                                                        paint_pin_marker(&cell_ui, mark);
                                                     }
                                                     if let Some(block) = expanded_block
                                                         && row_hovered(ui, table_x)
@@ -1037,13 +1039,13 @@ impl FileDiffPane {
                                                             }
                                                         });
                                                     }
-                                                    let pinned = is_pinned(shown_pins, side, content);
-                                                    if pinned || overlay.is_some() {
+                                                    let pin = pin_mark(shown_pins, pending, side, content);
+                                                    if pin.is_some() || overlay.is_some() {
                                                         let cell_ui = ui.new_child(
                                                             UiBuilder::new().max_rect(unscrolled_cell(ui)),
                                                         );
-                                                        if pinned {
-                                                            paint_pin_marker(&cell_ui);
+                                                        if let Some(mark) = pin {
+                                                            paint_pin_marker(&cell_ui, mark);
                                                         }
                                                         if let Some(trace) = overlay {
                                                             paint_trace_gutter(&cell_ui, trace, side, content, gutter.width());

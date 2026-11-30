@@ -11,6 +11,7 @@ use std::{
 use eframe::egui;
 use rayon::prelude::*;
 use zcommon::find::{FindError, FindQuery, Matcher};
+use zcommon::hash::Blake3Hash;
 use zcommon::job::Job;
 use zcommon::lru::LruCache;
 use zdiff::universal_path::UniversalPath;
@@ -917,8 +918,11 @@ impl DiffCtx {
                 } else {
                     &input.pins
                 };
-                let ignored_pins =
-                    validate_pins(pins, pin_line_count(t1), pin_line_count(t2)).err();
+                let ignored_pins = if input.phases.all_off() && !pins.is_empty() {
+                    Some(PinError::PhasesOff)
+                } else {
+                    validate_pins(pins, pin_line_count(t1), pin_line_count(t2)).err()
+                };
                 if let Some(err) = &ignored_pins {
                     log::warn!("Diffing without pins: {err}");
                 }
@@ -1249,6 +1253,8 @@ pub struct DiffProcessor {
     pins: Vec<Pin>,
     /// Sides of the last request. Not reset with the ctx, which a revert or refresh rebuilds.
     pin_paths: [Option<UniversalPath>; 2],
+    pin_hashes: [Option<Blake3Hash>; 2],
+    pins_stale: bool,
     pub find_cursor: ClampedCursor,
     pub find_ctx: FindCtx,
     find_job: Job<(FindCtx, Arc<PrecomputedFileRows>)>,
@@ -1280,6 +1286,8 @@ impl Default for DiffProcessor {
             highlight_source: None,
             pins: Vec::new(),
             pin_paths: Default::default(),
+            pin_hashes: Default::default(),
+            pins_stale: false,
             in_progress_input: None,
             find_cursor: ClampedCursor::default(),
             find_ctx: FindCtx::default(),
@@ -1341,9 +1349,14 @@ impl DiffProcessor {
         &self.pins
     }
 
+    pub fn pins_stale(&self) -> bool {
+        self.pins_stale
+    }
+
     /// Takes effect on the next `request_update`.
     pub fn set_pins(&mut self, pins: Vec<Pin>) {
         self.pins = pins;
+        self.pins_stale = false;
     }
 
     pub fn request_update(&mut self, mut input: UpdateDiffRowsInput) {
@@ -1357,6 +1370,13 @@ impl DiffProcessor {
         if paths != std::mem::replace(&mut self.pin_paths, paths.clone()) && !self.pins.is_empty() {
             log::info!("File path changed, clearing {} pins", self.pins.len());
             self.pins.clear();
+            self.pins_stale = false;
+        }
+        // A strings view diffs other text under the same paths.
+        if !input.strings_view {
+            let hashes = [&input.file_1, &input.file_2].map(|f| f.as_ref().map(|f| f.hash));
+            let changed = hashes != std::mem::replace(&mut self.pin_hashes, hashes);
+            self.pins_stale = !self.pins.is_empty() && (self.pins_stale || changed);
         }
         input.pins = self.pins.clone();
 
@@ -4433,6 +4453,86 @@ mod tests {
                 let ctx = diff(&mut processor, &input(&ended, &unended));
                 assert_eq!(ctx.ignored_pins, None);
                 assert_eq!(ctx.input.pins, [pin(1, 2)]);
+            }
+
+            #[test]
+            fn pins_with_every_phase_off_are_ignored_with_the_reason() {
+                let dir = tempfile::tempdir().unwrap();
+                let left = write(&dir.path().join("l.txt"), "a\nb\n");
+                let right = write(&dir.path().join("r.txt"), "x\na\nb\n");
+                let mut off = input(&left, &right);
+                off.options.phases = DiffPhases {
+                    scope: false,
+                    line: false,
+                    token: false,
+                    character: false,
+                };
+                let mut processor = DiffProcessor::default();
+                diff(&mut processor, &off);
+                processor.set_pins(vec![pin(0, 1)]);
+                assert_eq!(
+                    diff(&mut processor, &off).ignored_pins,
+                    Some(PinError::PhasesOff)
+                );
+            }
+
+            #[test]
+            fn pins_turn_stale_when_a_file_at_the_same_path_changes_until_set_again() {
+                let dir = tempfile::tempdir().unwrap();
+                let left = write(&dir.path().join("l.txt"), "a\nb\n");
+                let right_path = dir.path().join("r.txt");
+                let right = write(&right_path, "x\na\nb\n");
+                let mut processor = DiffProcessor::default();
+                diff(&mut processor, &input(&left, &right));
+                processor.set_pins(vec![pin(0, 1)]);
+                diff(&mut processor, &input(&left, &right));
+                assert!(!processor.pins_stale());
+
+                let mut toggled = input(&left, &right);
+                toggled.options.ghost_rows = !toggled.options.ghost_rows;
+                diff(&mut processor, &toggled);
+                processor.reset_ctx();
+                let same = write(&right_path, "x\na\nb\n");
+                diff(&mut processor, &input(&left, &same));
+                assert!(!processor.pins_stale());
+
+                let strings = Some(Arc::new(CachedFile::from_contents(
+                    UniversalPath::from(right_path.clone()),
+                    "strings\n".to_owned(),
+                )));
+                let mut strings_view = input(&left, &strings);
+                strings_view.strings_view = true;
+                diff(&mut processor, &strings_view);
+                diff(&mut processor, &input(&left, &same));
+                assert!(!processor.pins_stale());
+
+                let changed = write(&right_path, "y\nx\na\nb\n");
+                diff(&mut processor, &input(&left, &changed));
+                assert!(processor.pins_stale());
+                assert_eq!(processor.pins(), [pin(0, 1)]);
+
+                processor.set_pins(vec![pin(0, 2)]);
+                diff(&mut processor, &input(&left, &changed));
+                assert!(!processor.pins_stale());
+            }
+
+            #[test]
+            fn a_path_change_clears_stale_pins() {
+                let dir = tempfile::tempdir().unwrap();
+                let left = write(&dir.path().join("l.txt"), "a\nb\n");
+                let right_path = dir.path().join("r.txt");
+                let right = write(&right_path, "x\na\nb\n");
+                let other = write(&dir.path().join("o.txt"), "x\na\nb\n");
+                let mut processor = DiffProcessor::default();
+                diff(&mut processor, &input(&left, &right));
+                processor.set_pins(vec![pin(0, 1)]);
+                diff(&mut processor, &input(&left, &right));
+                diff(&mut processor, &input(&left, &write(&right_path, "y\na\nb\n")));
+                assert!(processor.pins_stale());
+
+                diff(&mut processor, &input(&left, &other));
+                assert!(processor.pins().is_empty());
+                assert!(!processor.pins_stale());
             }
         }
     }

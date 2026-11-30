@@ -32,7 +32,7 @@ pub(super) struct LineMenuCtx<'a> {
     pub(super) temp_root: &'a Path,
 }
 
-fn other(side: ActiveSide) -> ActiveSide {
+pub(super) fn other(side: ActiveSide) -> ActiveSide {
     match side {
         ActiveSide::Left => ActiveSide::Right,
         ActiveSide::Right => ActiveSide::Left,
@@ -63,11 +63,6 @@ pub(super) fn start_pin(input: &mut PinInput, side: ActiveSide, line: usize) {
     input.error = None;
 }
 
-pub(super) fn pending_partner(input: &mut PinInput, side: ActiveSide) -> Option<usize> {
-    let line = pin_field(input, other(side)).trim().parse::<usize>().ok()?;
-    line.checked_sub(1)
-}
-
 pub(super) fn without_line_pins(pins: &[Pin], side: ActiveSide, line: usize) -> Vec<Pin> {
     pins.iter()
         .filter(|pin| pin_line(pin, side) != line)
@@ -91,12 +86,12 @@ pub(crate) fn line_text<'a>(
 }
 
 pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
-    let (name, other_name) = (side_name(at.side), side_name(other(at.side)));
-    let shown = at.line + 1;
+    let other_name = side_name(other(at.side));
+    let (tag, shown) = (line_tag(at.side, at.line), at.line + 1);
 
-    if let Some(partner) = pending_partner(ctx.pin_input, at.side)
+    if let Some((side, line)) = pending_pin(ctx.pin_input).filter(|&(side, _)| side != at.side)
         && ui
-            .button(format!("Pin to {other_name} line {}", partner + 1))
+            .button(format!("Pin {} to {tag}", line_tag(side, line)))
             .clicked()
     {
         *pin_field(ctx.pin_input, at.side) = shown.to_string();
@@ -106,10 +101,14 @@ pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
             ctx.pins_request,
             Some(ctx.diff_ctx),
         );
+        if ctx.pin_input.error.is_some() {
+            pin_field(ctx.pin_input, at.side).clear();
+            notice_at_pointer(ctx.pin_input, ui);
+        }
         ui.close();
     }
     if ui
-        .button(format!("Pin {name} line {shown} to..."))
+        .button(format!("Pin {tag} to..."))
         .on_hover_text(format!(
             "Then right-click a {other_name} line, or type it in the Pin field"
         ))
@@ -118,11 +117,12 @@ pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
         start_pin(ctx.pin_input, at.side, at.line);
         ui.close();
     }
-    if ctx.pins.iter().any(|pin| pin_line(pin, at.side) == at.line)
-        && ui.button(format!("Unpin {name} line {shown}")).clicked()
-    {
-        *ctx.pins_request = Some(without_line_pins(ctx.pins, at.side, at.line));
-        ui.close();
+    if let Some(pin) = ctx.pins.iter().find(|pin| pin_line(pin, at.side) == at.line) {
+        let partner = line_tag(other(at.side), pin_line(pin, other(at.side)));
+        if ui.button(format!("Unpin {tag} from {partner}")).clicked() {
+            *ctx.pins_request = Some(without_line_pins(ctx.pins, at.side, at.line));
+            ui.close();
+        }
     }
 
     let file = match at.side {
@@ -216,8 +216,7 @@ mod tests {
         start_pin(&mut input, ActiveSide::Left, 11);
         assert_eq!((input.left.as_str(), input.right.as_str()), ("12", ""));
         assert_eq!(input.error, None);
-        assert_eq!(pending_partner(&mut input, ActiveSide::Right), Some(11));
-        assert_eq!(pending_partner(&mut input, ActiveSide::Left), None);
+        assert_eq!(pending_pin(&input), Some((ActiveSide::Left, 11)));
     }
 
     #[test]

@@ -79,6 +79,7 @@ pub enum PinError {
         pin: Pin,
         previous: Pin,
     },
+    PhasesOff,
 }
 
 impl std::fmt::Display for PinError {
@@ -102,6 +103,7 @@ impl std::fmt::Display for PinError {
                 previous.source + 1,
                 previous.target + 1
             ),
+            PinError::PhasesOff => write!(f, "no diff phase is on"),
         }
     }
 }

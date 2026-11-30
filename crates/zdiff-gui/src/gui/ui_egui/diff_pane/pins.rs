@@ -5,9 +5,53 @@ pub(super) struct PinInput {
     pub(super) left: String,
     pub(super) right: String,
     pub(super) error: Option<String>,
+    pub(super) notice: Option<PinNotice>,
+    pub(super) paths: [UniversalPath; 2],
 }
 
+impl PinInput {
+    pub(super) fn forget_on_path_change(&mut self, paths: [&UniversalPath; 2]) {
+        if self.paths.each_ref() != paths {
+            *self = Self {
+                paths: paths.map(Clone::clone),
+                ..Self::default()
+            };
+        }
+    }
+}
+
+pub(super) struct PinNotice {
+    text: String,
+    at: egui::Pos2,
+    until: f64,
+}
+
+const NOTICE_SECONDS: f64 = 4.0;
+
 pub(super) const PIN_MARKER: egui::Color32 = egui::Color32::from_rgb(90, 160, 255);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PinMark {
+    Pinned,
+    Pending,
+}
+
+pub(super) fn pending_pin(input: &PinInput) -> Option<(ActiveSide, usize)> {
+    let line = |text: &str| text.trim().parse::<usize>().ok()?.checked_sub(1);
+    match (line(&input.left), line(&input.right)) {
+        (Some(left), None) if input.right.trim().is_empty() => Some((ActiveSide::Left, left)),
+        (None, Some(right)) if input.left.trim().is_empty() => Some((ActiveSide::Right, right)),
+        _ => None,
+    }
+}
+
+pub(super) fn side_letter(side: ActiveSide) -> &'static str {
+    ["L", "R"][side as usize]
+}
+
+pub(super) fn line_tag(side: ActiveSide, line: usize) -> String {
+    format!("{}{}", side_letter(side), line + 1)
+}
 
 pub(super) fn shown_pins(diff_ctx: &MinimalDiffCtx) -> &[Pin] {
     if diff_ctx.ignored_pins.is_some() {
@@ -17,33 +61,93 @@ pub(super) fn shown_pins(diff_ctx: &MinimalDiffCtx) -> &[Pin] {
     }
 }
 
-pub(super) fn is_pinned(pins: &[Pin], side: ActiveSide, content: &LineContent) -> bool {
+pub(super) fn pin_mark(
+    pins: &[Pin],
+    pending: Option<(ActiveSide, usize)>,
+    side: ActiveSide,
+    content: &LineContent,
+) -> Option<PinMark> {
     let LineContent::Code { line_num, .. } = content else {
-        return false;
+        return None;
     };
-    let Ok(line) = usize::try_from(line_num - 1) else {
-        return false;
-    };
-    pins.iter().any(|pin| match side {
+    let line = usize::try_from(line_num - 1).ok()?;
+    let pinned = pins.iter().any(|pin| match side {
         ActiveSide::Left => pin.source == line,
         ActiveSide::Right => pin.target == line,
-    })
+    });
+    if pinned {
+        Some(PinMark::Pinned)
+    } else if pending == Some((side, line)) {
+        Some(PinMark::Pending)
+    } else {
+        None
+    }
 }
 
-pub(super) fn paint_pin_marker(ui: &egui::Ui) {
+pub(super) fn paint_pin_marker(ui: &egui::Ui, mark: PinMark) {
     let rect = ui.max_rect();
-    let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
-    ui.painter().rect_filled(bar, 0.0, PIN_MARKER);
+    let bar = |width: f32| egui::Rect::from_min_size(rect.min, egui::vec2(width, rect.height()));
+    let shape = match mark {
+        PinMark::Pinned => egui::Shape::rect_filled(bar(3.0), 0.0, PIN_MARKER),
+        PinMark::Pending => egui::Shape::rect_stroke(
+            bar(5.0),
+            0.0,
+            egui::Stroke::new(1.5, PIN_MARKER),
+            egui::StrokeKind::Inside,
+        ),
+    };
+    ui.painter().add(shape);
+}
+
+pub(super) fn notice_at_pointer(input: &mut PinInput, ui: &egui::Ui) {
+    let Some(text) = input.error.clone() else {
+        return;
+    };
+    let (pointer, now) = ui.input(|i| (i.pointer.interact_pos(), i.time));
+    input.notice = Some(PinNotice {
+        text,
+        at: pointer.unwrap_or_default() + egui::vec2(12.0, 12.0),
+        until: now + NOTICE_SECONDS,
+    });
+}
+
+fn show_notice(ctx: &egui::Context, input: &mut PinInput) {
+    let Some(notice) = &input.notice else {
+        return;
+    };
+    let left = notice.until - ctx.input(|i| i.time);
+    if left <= 0.0 {
+        input.notice = None;
+        return;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    egui::Area::new(egui::Id::new("pin_notice"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(notice.at)
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.colored_label(ui.visuals().warn_fg_color, &notice.text);
+            });
+        });
 }
 
 pub(super) fn pins_ui(
     ui: &mut egui::Ui,
     input: &mut PinInput,
     pins: &[Pin],
+    pins_stale: bool,
     pins_request: &mut Option<Vec<Pin>>,
     diff_ctx: Option<&MinimalDiffCtx>,
 ) {
-    ui.label("Pin");
+    show_notice(ui.ctx(), input);
+    match pending_pin(input) {
+        Some((side, line)) => ui.colored_label(
+            PIN_MARKER,
+            format!("Pin {} -> {} ?", line_tag(side, line), side_letter(other(side))),
+        ),
+        None => ui.label("Pin"),
+    };
     let left = ui.add(
         TextEdit::singleline(&mut input.left)
             .hint_text("L")
@@ -59,7 +163,16 @@ pub(super) fn pins_ui(
     }
     let entered =
         (left.lost_focus() || right.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if ui.button("Add pin").clicked() || entered {
+    if let Some((side, _)) = pending_pin(input) {
+        if entered {
+            [left, right][other(side) as usize].request_focus();
+        }
+        let escaped = !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if ui.button("Cancel").on_hover_text("Cancel the pin (Esc)").clicked() || escaped {
+            *input = PinInput::default();
+        }
+    } else if ui.button("Add pin").clicked() || entered {
         add_pin(input, pins, pins_request, diff_ctx);
     }
     if !pins.is_empty() {
@@ -85,6 +198,10 @@ pub(super) fn pins_ui(
         ui.colored_label(ui.visuals().warn_fg_color, reason);
     } else if let Some(err) = ignored {
         ui.colored_label(ui.visuals().warn_fg_color, format!("Pins ignored: {err}"));
+    }
+    if pins_stale && !pins.is_empty() {
+        ui.colored_label(ui.visuals().warn_fg_color, "File changed, pins may be stale")
+            .on_hover_text("Pins are line numbers set before the change. Changing the pins clears this.");
     }
 }
 
@@ -147,7 +264,8 @@ mod tests {
     }
 
     #[test]
-    fn pinned_lines_are_marked_on_their_own_side() {
+    fn pinned_and_pending_lines_are_marked_on_their_own_side() {
+        use super::PinMark::{Pending, Pinned};
         use crate::ui_egui::active_side::ActiveSide::{Left, Right};
         use zdiff::myers::Pin;
         let code = |line_num| LineContent::Code {
@@ -160,12 +278,31 @@ mod tests {
             source: 2,
             target: 6,
         }];
-        assert!(super::is_pinned(&pins, Left, &code(3)));
-        assert!(super::is_pinned(&pins, Right, &code(7)));
-        assert!(!super::is_pinned(&pins, Right, &code(3)));
-        assert!(!super::is_pinned(&pins, Left, &code(7)));
-        assert!(!super::is_pinned(&pins, Left, &code(-1)));
-        assert!(!super::is_pinned(&pins, Left, &LineContent::Void));
+        let mark = |side, content: LineContent| super::pin_mark(&pins, Some((Left, 4)), side, &content);
+        assert_eq!(mark(Left, code(3)), Some(Pinned));
+        assert_eq!(mark(Right, code(7)), Some(Pinned));
+        assert_eq!(mark(Right, code(3)), None);
+        assert_eq!(mark(Left, code(7)), None);
+        assert_eq!(mark(Left, code(5)), Some(Pending));
+        assert_eq!(mark(Right, code(5)), None);
+        assert_eq!(mark(Left, code(-1)), None);
+        assert_eq!(mark(Left, LineContent::Void), None);
+    }
+
+    #[test]
+    fn a_pin_is_pending_while_one_field_holds_a_line_and_the_other_is_empty() {
+        use crate::ui_egui::active_side::ActiveSide::{Left, Right};
+        let input = |left: &str, right: &str| super::PinInput {
+            left: left.to_owned(),
+            right: right.to_owned(),
+            ..super::PinInput::default()
+        };
+        assert_eq!(super::pending_pin(&input("12", "")), Some((Left, 11)));
+        assert_eq!(super::pending_pin(&input(" ", " 7 ")), Some((Right, 6)));
+        assert_eq!(super::pending_pin(&input("12", "7")), None);
+        assert_eq!(super::pending_pin(&input("12", "x")), None);
+        assert_eq!(super::pending_pin(&input("0", "")), None);
+        assert_eq!(super::pending_pin(&input("", "")), None);
     }
 
 }
