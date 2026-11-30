@@ -246,6 +246,8 @@ impl FolderState {
                         ],
                         Instant::now(),
                     );
+                    // Pairing also reaches the files the state filter and find hide.
+                    self.file_pairs.set_one_sided_files(rows);
                     // Rows still waiting on a compare or blueprint check get patched in place.
                     if built && !self.tree_compare.is_comparing() && !self.blueprints_pending() {
                         let bytes = built_rows_bytes(rows);

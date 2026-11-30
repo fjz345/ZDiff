@@ -755,7 +755,8 @@ pub(super) fn render_side_cell(
                 Some(view.file_system.path(id))
             });
             let paths = [0, 1].map(|i| paths[i].as_deref());
-            action = show_row_menu(ui, &menu, paths, menu_side, open_keys, |ui| {
+            let key_opens_it = left_else_right(entry) == side;
+            action = show_row_menu(ui, &menu, paths, menu_side, open_keys, key_opens_it, |ui| {
                 if let Some(pairing) = pairing {
                     let pair = pair_menu(entry, menu_side, pairing);
                     pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);

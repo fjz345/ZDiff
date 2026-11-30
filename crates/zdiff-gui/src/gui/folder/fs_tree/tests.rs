@@ -2837,8 +2837,28 @@ fn folder_totals_count_only_the_rows_the_state_filter_keeps() {
 #[test]
 fn folder_totals_match_the_map_sizes() {
     let (_left_dir, _right_dir, left, right) = trees_with_a_left_only_folder();
-    let views = [Some(&left), Some(&right)];
     let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
+
+    assert_folder_totals_match_the_map([Some(&left), Some(&right)], &rows);
+}
+
+#[test]
+fn a_manual_pair_across_folders_counts_in_the_folders_its_row_is_shown_in() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let views = [Some(&left), Some(&right)];
+    let rows = build_paired(&left, &right, &[["x/c.txt", "y/d.txt"]], &PairStates::new());
+
+    assert_folder_totals_match_the_map(views, &rows);
+    let totals = folder_totals(views, &rows);
+    assert_eq!(totals_at(&rows, &totals, "x").files, [1, 1]);
+    assert_eq!(totals_at(&rows, &totals, "y").files, [0, 0]);
+}
+
+fn assert_folder_totals_match_the_map(
+    views: [Option<&FileSystemView>; 2],
+    rows: &[VisibleRowTwoFolderDiff],
+) {
     let file_sizes = |row: &VisibleRowTwoFolderDiff| {
         let ids = [row.diff_state.first(), row.diff_state.second()];
         [0, 1].map(|side| {
@@ -2849,8 +2869,8 @@ fn folder_totals_match_the_map_sizes() {
         })
     };
 
-    let map = MapTree::build(&rows, file_sizes);
-    let totals = folder_totals(views, &rows);
+    let map = MapTree::build(rows, file_sizes);
+    let totals = folder_totals(views, rows);
 
     let mut folders = 0;
     for node in map.nodes.iter().filter(|node| node.is_dir) {

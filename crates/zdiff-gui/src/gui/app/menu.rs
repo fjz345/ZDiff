@@ -372,7 +372,7 @@ impl ZApp {
                             .on_hover_text(
                                 "Files paired in the row menu stay paired when other folders \
                                  open, and pair again wherever both are unpaired; off clears \
-                                 them when a folder changes. Never saved",
+                                 them when a folder changes. This choice is saved, the pairings never are",
                             );
                         }
                         ui.checkbox(&mut self.show_frame_breakdown, "Frame Time Breakdown");

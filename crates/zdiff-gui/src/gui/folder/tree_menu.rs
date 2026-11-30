@@ -86,6 +86,7 @@ pub fn show_row_menu(
     paths: [Option<&Path>; 2],
     clicked: Side,
     open_keys: Option<&Keymap<FolderAction>>,
+    key_opens_this_file: bool,
     row_items: impl FnOnce(&mut egui::Ui),
 ) -> Option<RowAction> {
     let mut action = None;
@@ -121,7 +122,8 @@ pub fn show_row_menu(
     item(ui, menu.open_diff, "Open Diff", Some(FolderAction::OpenDiff), &|| {
         RowAction::OpenDiff
     });
-    item(ui, menu.open_file, "Open File", Some(FolderAction::OpenFile), &|| {
+    let open_file_key = key_opens_this_file.then_some(FolderAction::OpenFile);
+    item(ui, menu.open_file, "Open File", open_file_key, &|| {
         RowAction::OpenFile
     });
     item(ui, menu.set_as_root, "Open Folder Pair", None, &|| {

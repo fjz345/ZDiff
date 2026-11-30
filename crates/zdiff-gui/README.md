@@ -80,9 +80,9 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
 * Two-folder tree diff
     - Background scan and compare, rows show Pending until compared; counts and timings in the status line under the tree
     - A side that can't be scanned (a missing folder, a cancelled scan) shows its error on that side; Refresh or a new path scans again
-    - Compare and likeness results survive rescans in memory-bounded caches (256 MiB each, least recently used pairs dropped first); a likeness is only reused when measured with the same file kinds and pixel tolerance
+    - Compare and likeness results survive rescans (a root change, the duplicates pane after a delete) in memory-bounded caches (256 MiB each, least recently used pairs dropped first); Refresh drops them and compares every pair again. A likeness is only reused when measured with the same file kinds and pixel tolerance
     - Rebuilt rows (compare finished, sort, filters) keep the top row of the view in place, or its nearest shown folder
-    - Compared rows are cached in memory per path filter and tolerance (last 6), so sort, diff only, flat and switching a filter or tolerance back skip the rebuild (about 130 ms down to 20 ms for 52,000 rows); a rescan or new compare results drop them
+    - Compared rows are cached in memory per path filter and tolerance (last 6), so sort, the state filter, flat and switching a filter or tolerance back skip the rebuild (about 130 ms down to 20 ms for 52,000 rows); a rescan or new compare results drop them
     - Right-click menu on rows (Open Diff, Open File, Open Folder Pair, Open as Left/Right Folder, Show in Explorer, Copy Path), with shortcut hints; an unavailable entry is greyed and its tooltip says why
     - Manual file pairs: a file on one side only pairs with a differently named one on the other side (Pair With lists the same folder's, Mark for Pairing then Pair With reaches any folder), shown and compared as one row with a link mark until Unpair. Refresh keeps pairings, opening other folders clears them unless Options > Keep File Pairings Until the App Closes is on; they are never saved
     - Tree guide lines, folder tint, dimmed equal rows; the tree background follows the light or dark style (Style window: Table background)

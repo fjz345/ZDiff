@@ -1069,6 +1069,7 @@ pub fn folder_totals(
         [0, 1].map(|side| vec![None; node_count(side)]);
     let mut own_files: [Vec<(u64, u64)>; 2] = [0, 1].map(|side| vec![(0, 0); node_count(side)]);
     let mut folders_with_files: [Vec<FsNodeId>; 2] = Default::default();
+    let mut paired_right_files = Vec::new();
     let mut folder_rows = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         let ids = [row.diff_state.first(), row.diff_state.second()];
@@ -1080,6 +1081,10 @@ pub fn folder_totals(
             if node.is_dir() {
                 slot_of_folder[side][id] = Some(folder_rows.len());
                 is_folder = true;
+            } else if side == 1 && row.manually_paired_with.is_some() {
+                // The row sits at its left file's path, so the right file counts in those folders.
+                let left = side_node(views[0], ids[0]).expect("a manual pair has its left file");
+                paired_right_files.extend(left.parent.map(|parent| (parent, node.size)));
             } else if let Some(parent) = node.parent {
                 let (bytes, files) = &mut own_files[side][parent];
                 if *files == 0 {
@@ -1094,21 +1099,25 @@ pub fn folder_totals(
         }
     }
     let mut totals = vec![FolderTotals::default(); folder_rows.len()];
-    for side in 0..2 {
-        let Some(view) = views[side] else {
-            continue;
-        };
-        for &folder in &folders_with_files[side] {
-            let (bytes, files) = own_files[side][folder];
+    let mut add_to_folders_from =
+        |folder: FsNodeId, chain: usize, side: usize, (bytes, files): (u64, u64)| {
+            let view = views[chain].expect("only a shown side has files");
             let mut ancestor = Some(folder);
             while let Some(id) = ancestor {
-                if let Some(slot) = slot_of_folder[side][id] {
+                if let Some(slot) = slot_of_folder[chain][id] {
                     totals[slot].bytes[side] += bytes;
                     totals[slot].files[side] += files;
                 }
                 ancestor = view.file_system.get_parent_id(id);
             }
+        };
+    for side in 0..2 {
+        for &folder in &folders_with_files[side] {
+            add_to_folders_from(folder, side, side, own_files[side][folder]);
         }
+    }
+    for &(left_folder, size) in &paired_right_files {
+        add_to_folders_from(left_folder, 0, 1, (size, 1));
     }
     folder_rows.into_iter().zip(totals).collect()
 }

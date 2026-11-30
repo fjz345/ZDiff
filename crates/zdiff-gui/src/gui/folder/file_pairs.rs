@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use eframe::egui;
 
@@ -9,12 +9,15 @@ use crate::folder::{
 
 const MAX_PAIR_CANDIDATES: usize = 12;
 
+pub type OneSidedFiles = [Vec<String>; 2];
+
 #[derive(Debug, Default)]
 pub struct FilePairs {
     pairs: Vec<[String; 2]>,
     marked: Option<(Side, String)>,
     requests: Vec<PairEdit>,
     version: u64,
+    one_sided_files: Rc<OneSidedFiles>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +53,14 @@ impl FilePairs {
     pub fn marked(&self) -> Option<(Side, &str)> {
         let (side, rel_path) = self.marked.as_ref()?;
         Some((*side, rel_path))
+    }
+
+    pub fn set_one_sided_files(&mut self, rows: &[VisibleRowTwoFolderDiff]) {
+        self.one_sided_files = Rc::new(one_sided_files(rows));
+    }
+
+    pub fn one_sided_files(&self) -> Rc<OneSidedFiles> {
+        self.one_sided_files.clone()
     }
 
     pub fn request(&mut self, edit: PairEdit) {
@@ -105,7 +116,7 @@ impl FilePairs {
 
 #[derive(Clone, Copy)]
 pub struct Pairing<'a> {
-    pub rows: &'a [VisibleRowTwoFolderDiff],
+    pub one_sided_files: &'a OneSidedFiles,
     pub marked: Option<(Side, &'a str)>,
 }
 
@@ -124,6 +135,15 @@ fn alone_on(row: &VisibleRowTwoFolderDiff, side: Side) -> bool {
         Side::Folder2 => matches!(row.diff_state, DiffState::OnlyInSecond(_)),
     };
     alone && !row.is_dir
+}
+
+pub fn one_sided_files(rows: &[VisibleRowTwoFolderDiff]) -> OneSidedFiles {
+    [Side::Folder1, Side::Folder2].map(|side| {
+        rows.iter()
+            .filter(|row| alone_on(row, side))
+            .map(|row| row.rel_path.clone())
+            .collect()
+    })
 }
 
 fn parent(rel_path: &str) -> &str {
@@ -150,23 +170,17 @@ pub fn pair_menu(entry: &VisibleRowTwoFolderDiff, clicked: Side, pairing: Pairin
         return PairMenu::default();
     }
     let other = other_side(clicked);
+    let others = &pairing.one_sided_files[side_index(other)];
     let pair_with_marked = pairing
         .marked
-        .filter(|&(side, marked)| {
-            side == other
-                && pairing
-                    .rows
-                    .iter()
-                    .any(|row| row.rel_path == marked && alone_on(row, other))
-        })
+        .filter(|&(side, marked)| side == other && others.iter().any(|rel_path| rel_path == marked))
         .map(|(_, marked)| marked.to_owned());
     let folder = parent(&entry.rel_path);
     let extension = lowercase_extension(&entry.rel_path);
-    let mut candidates: Vec<&str> = pairing
-        .rows
+    let mut candidates: Vec<&str> = others
         .iter()
-        .filter(|row| alone_on(row, other) && parent(&row.rel_path) == folder)
-        .map(|row| row.rel_path.as_str())
+        .map(String::as_str)
+        .filter(|rel_path| parent(rel_path) == folder)
         .collect();
     candidates.sort_by_cached_key(|rel_path| lowercase_extension(rel_path) != extension);
     let more_candidates = candidates.len().saturating_sub(MAX_PAIR_CANDIDATES);
@@ -270,7 +284,12 @@ mod tests {
         marked: Option<(Side, &str)>,
     ) -> PairMenu {
         let entry = rows.iter().find(|row| row.rel_path == rel_path).unwrap();
-        pair_menu(entry, clicked, Pairing { rows, marked })
+        let files = one_sided_files(rows);
+        let pairing = Pairing {
+            one_sided_files: &files,
+            marked,
+        };
+        pair_menu(entry, clicked, pairing)
     }
 
     #[test]

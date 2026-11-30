@@ -17,7 +17,12 @@ use super::{
     state::{AppState, AppStateCtx},
 };
 use crate::{
-    folder::{roots::Side, tree_cursor::TreeCursor, view::FolderView},
+    folder::{
+        roots::Side,
+        tree_cursor::TreeCursor,
+        tree_filter::{StateClass, StateSet},
+        view::FolderView,
+    },
     ui_egui::text_mode::TextMode,
     viewer::{ViewerKind, Viewers, hex_strings::HexMode},
 };
@@ -1371,6 +1376,24 @@ fn a_file_paired_from_its_folders_candidates_draws_its_find_matches_on_the_left_
         "drew the paired row under find",
         |_, texts| texts.iter().any(|t| t == "b.txt") && texts.iter().any(|t| t == "1 match"),
     );
+}
+
+#[test]
+fn a_marked_file_the_state_filter_hides_still_pairs_from_the_other_side() {
+    let dirs = renamed_pair_dirs();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
+
+    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Mark for Pairing");
+    let filter = &mut app.folder.state_mut().diff_filter;
+    filter.states = filter.states.toggled(StateClass::OnlyFirst);
+    frames_until(&ctx, &mut app, "hid the left-only files", |_, texts| {
+        !texts.iter().any(|t| t == "renamed_long_name.txt")
+    });
+    row_menu_item(&ctx, &mut app, "b.txt", "Pair With renamed_long_name.txt");
+
+    app.folder.state_mut().diff_filter.states = StateSet::ALL;
+    frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
 }
 
 #[test]

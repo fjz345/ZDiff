@@ -268,8 +268,9 @@ pub fn draw_ui_folder_tree(
         .as_ref()
         .and_then(|t| t.file_pairs.marked())
         .map(|(side, rel_path)| (side, rel_path.to_owned()));
-    let pairing = two_folder.is_some().then(|| Pairing {
-        rows: visible_rows,
+    let one_sided_files = two_folder.as_ref().map(|t| t.file_pairs.one_sided_files());
+    let pairing = one_sided_files.as_deref().map(|one_sided_files| Pairing {
+        one_sided_files,
         marked: marked
             .as_ref()
             .map(|(side, rel_path)| (*side, rel_path.as_str())),
