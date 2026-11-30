@@ -78,6 +78,9 @@ impl ZApp {
     ) {
         // A side's cached kind goes stale when its folder was deleted or replaced by a file.
         Self::refresh_file_contents(file_1, file_2);
+        // Files opened from the folders are cached by size and mtime, which an edit can keep.
+        file_1.forget_cached_loads();
+        file_2.forget_cached_loads();
         self.folder.refresh();
     }
 

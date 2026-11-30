@@ -622,6 +622,46 @@ fn swap_sides_refresh_and_find_keys_act_once_on_a_folder_pair() {
 }
 
 #[test]
+fn a_pair_opened_after_a_folder_refresh_loads_an_edit_that_kept_its_size_and_mtime() {
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..egui::Modifiers::NONE
+    };
+    let dirs = folder_dirs();
+    for dir in &dirs {
+        std::fs::write(dir.path().join("a.txt"), "aaaa\n").unwrap();
+    }
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    open_cursor_row(&ctx, &mut app, "a.txt");
+    frames_until_the_text_diff_shows(&ctx, &mut app);
+    mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
+    assert_eq!(viewers(&mut app), Some(Viewers::Folders));
+    let edited = dirs[1].path().join("a.txt");
+    let modified = std::fs::metadata(&edited).unwrap().modified().unwrap();
+    std::fs::write(&edited, "AAAA\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&edited)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+
+    frame_texts(&ctx, &mut app, key_press(egui::Key::R, ctrl));
+    frames_until(&ctx, &mut app, "finished the rescans", |app, _| {
+        [Side::Folder1, Side::Folder2].map(|side| app.folder.is_scanning(side)) == [false; 2]
+    });
+    set_sides(&mut app, [&dirs[0].path().join("a.txt"), &edited]);
+    frames_until(&ctx, &mut app, "loaded the right file", |app, _| {
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        state.file_2.get_loaded_file().is_some()
+    });
+
+    let state = app.state.as_mut().unwrap().ctx_mut();
+    assert_eq!(state.file_2.get_loaded_file().unwrap().bytes(), b"AAAA\n");
+}
+
+#[test]
 fn a_scan_running_while_a_file_pair_is_shown_completes_after_returning() {
     let dir = tempdir().unwrap();
     let pair = write_pair(dir.path(), "txt", b"a\nb\n", b"a\nc\n");

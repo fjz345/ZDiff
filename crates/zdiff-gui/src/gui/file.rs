@@ -520,6 +520,10 @@ impl FileProcessor {
         self.kind = None;
     }
 
+    pub fn forget_cached_loads(&mut self) {
+        lock_load_cache(&self.load_cache).clear();
+    }
+
     pub fn kind(&mut self) -> SideKind {
         self.poll_path_channel();
         match &self.kind {
