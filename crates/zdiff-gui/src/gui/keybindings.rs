@@ -434,7 +434,7 @@ impl<'de> serde::Deserialize<'de> for Keybindings {
 
         use serde::de::Error;
         let value = serde_json::Value::deserialize(deserializer)?;
-        if value.get("keymap").is_some() {
+        let mut keybindings = if value.get("keymap").is_some() {
             let mut saved: Saved = serde_json::from_value(value).map_err(D::Error::custom)?;
             // Empty was DiffShelfBase's default before Ctrl+B.
             let shelf_base = saved.keymap.shortcuts_mut(FileAction::DiffShelfBase);
@@ -455,10 +455,10 @@ impl<'de> serde::Deserialize<'de> for Keybindings {
                     *shortcuts = action.defaults().to_vec();
                 }
             }
-            Ok(Self {
+            Self {
                 keymap: saved.keymap,
                 user_quick_diffs: saved.user_quick_diffs,
-            })
+            }
         } else {
             let missing = |field| value.get(field).is_none();
             let no_undo = missing("undo_revert");
@@ -472,8 +472,14 @@ impl<'de> serde::Deserialize<'de> for Keybindings {
                     *keybindings.keymap.shortcuts_mut(action) = action.defaults().to_vec();
                 }
             }
-            Ok(keybindings)
+            keybindings
+        };
+        // Ctrl+R alone was Refresh's default before F5.
+        let refresh = keybindings.keymap.shortcuts_mut(FileAction::RefreshDiff);
+        if *refresh == [shortcut(Key::R, CTRL)] {
+            *refresh = FileAction::RefreshDiff.defaults().to_vec();
         }
+        Ok(keybindings)
     }
 }
 
@@ -845,6 +851,14 @@ mod tests {
     }
 
     #[test]
+    fn f5_refreshes_by_default() {
+        assert_eq!(
+            Keymap::<FileAction>::default().dispatch(&[press(Key::F5, Modifiers::NONE)], false),
+            [FileAction::RefreshDiff]
+        );
+    }
+
+    #[test]
     fn every_file_action_has_a_default() {
         for &action in FileAction::all() {
             assert!(!action.defaults().is_empty(), "{action:?}");
@@ -1163,6 +1177,25 @@ mod tests {
             *saved.keymap.shortcuts_mut(FileAction::Redo) = vec![shortcut(Key::Y, CTRL)];
             let keymap = load(serde_json::to_value(&saved).unwrap());
             assert_eq!(keymap.shortcuts(FileAction::Redo), [shortcut(Key::Y, CTRL)]);
+        }
+
+        #[test]
+        fn a_refresh_saved_as_ctrl_r_alone_gets_f5_too_in_either_save_format() {
+            let ctrl_r = shortcut(Key::R, CTRL);
+            let mut saved = Keybindings::default();
+            *saved.keymap.shortcuts_mut(FileAction::RefreshDiff) = vec![ctrl_r];
+            let legacy = legacy_save(&[("refresh_diff", Some(ctrl_r))]);
+            for save in [serde_json::to_value(&saved).unwrap(), legacy] {
+                assert_eq!(
+                    load(save).shortcuts(FileAction::RefreshDiff),
+                    [ctrl_r, shortcut(Key::F5, Modifiers::NONE)]
+                );
+            }
+
+            let custom = vec![ctrl_r, shortcut(Key::F6, Modifiers::NONE)];
+            *saved.keymap.shortcuts_mut(FileAction::RefreshDiff) = custom.clone();
+            let keymap = load(serde_json::to_value(&saved).unwrap());
+            assert_eq!(keymap.shortcuts(FileAction::RefreshDiff), custom);
         }
 
         #[test]

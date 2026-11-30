@@ -22,6 +22,8 @@ pub enum Item {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RowMenu {
+    pub open_diff: Item,
+    pub open_file: Item,
     pub set_as_root: Item,
     pub set_as_folder: Item,
     pub open_in_explorer: Item,
@@ -29,7 +31,11 @@ pub struct RowMenu {
 }
 
 /// `sides`: the row's entry in Folder 1 and Folder 2. None when the clicked side is empty.
-pub fn row_menu(sides: [Option<Entry>; 2], clicked: Side) -> Option<RowMenu> {
+pub fn row_menu(
+    sides: [Option<Entry>; 2],
+    clicked: Side,
+    open_file_blocked: Option<&'static str>,
+) -> Option<RowMenu> {
     let clicked_entry = match clicked {
         Side::Folder1 => sides[0],
         Side::Folder2 => sides[1],
@@ -42,7 +48,20 @@ pub fn row_menu(sides: [Option<Entry>; 2], clicked: Side) -> Option<RowMenu> {
             Item::Enabled,
         ),
     };
+    let (open_diff, open_file) = match clicked_entry {
+        Entry::Folder => (Item::Hidden, Item::Hidden),
+        Entry::File => (
+            if sides == [Some(Entry::File); 2] {
+                Item::Enabled
+            } else {
+                Item::Disabled("Needs this file on both sides")
+            },
+            open_file_blocked.map_or(Item::Enabled, Item::Disabled),
+        ),
+    };
     Some(RowMenu {
+        open_diff,
+        open_file,
         set_as_root,
         set_as_folder,
         open_in_explorer: Item::Enabled,
@@ -52,6 +71,8 @@ pub fn row_menu(sides: [Option<Entry>; 2], clicked: Side) -> Option<RowMenu> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RowAction {
+    OpenDiff,
+    OpenFile,
     SetRoots([PathBuf; 2]),
     SetRoot(Side, PathBuf),
     OpenInExplorer(PathBuf),
@@ -85,6 +106,8 @@ pub fn show_row_menu(
         path.expect("the menu only offers items for sides that exist")
             .to_path_buf()
     };
+    item(ui, menu.open_diff, "Open Diff", &|| RowAction::OpenDiff);
+    item(ui, menu.open_file, "Open File", &|| RowAction::OpenFile);
     item(ui, menu.set_as_root, "Set as root", &|| {
         RowAction::SetRoots([path(Side::Folder1), path(Side::Folder2)])
     });
@@ -107,6 +130,7 @@ pub type RootRequests = [Option<PathBuf>; 2];
 
 pub fn apply_row_action(ctx: &egui::Context, action: RowAction, root_requests: &mut RootRequests) {
     match action {
+        RowAction::OpenDiff | RowAction::OpenFile => unreachable!("the row's cell opens it"),
         RowAction::SetRoots(paths) => *root_requests = paths.map(Some),
         RowAction::SetRoot(Side::Folder1, path) => root_requests[0] = Some(path),
         RowAction::SetRoot(Side::Folder2, path) => root_requests[1] = Some(path),
@@ -192,13 +216,15 @@ mod tests {
     fn a_folder_on_both_sides_offers_every_item_from_either_side() {
         let both = [Some(Entry::Folder), Some(Entry::Folder)];
         let expected = || RowMenu {
+            open_diff: Item::Hidden,
+            open_file: Item::Hidden,
             set_as_root: Item::Enabled,
             set_as_folder: Item::Enabled,
             open_in_explorer: Item::Enabled,
             copy_path: Item::Enabled,
         };
-        assert_eq!(row_menu(both, Side::Folder1), Some(expected()));
-        assert_eq!(row_menu(both, Side::Folder2), Some(expected()));
+        assert_eq!(row_menu(both, Side::Folder1, None), Some(expected()));
+        assert_eq!(row_menu(both, Side::Folder2, None), Some(expected()));
     }
 
     #[test]
@@ -207,7 +233,7 @@ mod tests {
             ([Some(Entry::Folder), None], Side::Folder1),
             ([None, Some(Entry::Folder)], Side::Folder2),
         ] {
-            let menu = row_menu(sides, clicked).unwrap();
+            let menu = row_menu(sides, clicked, None).unwrap();
             assert!(matches!(menu.set_as_root, Item::Disabled(_)));
             assert_eq!(menu.set_as_folder, Item::Enabled);
             assert_eq!(menu.open_in_explorer, Item::Enabled);
@@ -217,37 +243,57 @@ mod tests {
 
     #[test]
     fn clicking_the_empty_side_of_a_one_sided_row_opens_no_menu() {
-        assert_eq!(row_menu([Some(Entry::Folder), None], Side::Folder2), None);
-        assert_eq!(row_menu([None, Some(Entry::File)], Side::Folder1), None);
+        assert_eq!(
+            row_menu([Some(Entry::Folder), None], Side::Folder2, None),
+            None
+        );
+        assert_eq!(
+            row_menu([None, Some(Entry::File)], Side::Folder1, None),
+            None
+        );
     }
 
     #[test]
-    fn a_file_offers_only_explorer_and_copy_path() {
-        let expected = || RowMenu {
+    fn a_file_offers_its_diff_when_on_both_sides_and_itself_unless_blocked() {
+        let expected = |open_diff, open_file| RowMenu {
+            open_diff,
+            open_file,
             set_as_root: Item::Hidden,
             set_as_folder: Item::Hidden,
             open_in_explorer: Item::Enabled,
             copy_path: Item::Enabled,
         };
         let both = [Some(Entry::File), Some(Entry::File)];
-        assert_eq!(row_menu(both, Side::Folder1), Some(expected()));
-        assert_eq!(row_menu(both, Side::Folder2), Some(expected()));
+        let every_item = Some(expected(Item::Enabled, Item::Enabled));
+        assert_eq!(row_menu(both, Side::Folder1, None), every_item);
+        assert_eq!(row_menu(both, Side::Folder2, None), every_item);
         assert_eq!(
-            row_menu([None, Some(Entry::File)], Side::Folder2),
-            Some(expected())
+            row_menu([None, Some(Entry::File)], Side::Folder2, None),
+            Some(expected(
+                Item::Disabled("Needs this file on both sides"),
+                Item::Enabled
+            ))
+        );
+        assert_eq!(
+            row_menu(both, Side::Folder1, Some("revision")),
+            Some(expected(Item::Enabled, Item::Disabled("revision")))
         );
     }
 
     #[test]
     fn a_folder_facing_a_file_follows_the_clicked_side() {
         let sides = [Some(Entry::Folder), Some(Entry::File)];
-        let folder = row_menu(sides, Side::Folder1).unwrap();
+        let folder = row_menu(sides, Side::Folder1, None).unwrap();
         assert!(matches!(folder.set_as_root, Item::Disabled(_)));
         assert_eq!(folder.set_as_folder, Item::Enabled);
-        let file = row_menu(sides, Side::Folder2).unwrap();
+        assert_eq!(folder.open_diff, Item::Hidden);
+        assert_eq!(folder.open_file, Item::Hidden);
+        let file = row_menu(sides, Side::Folder2, None).unwrap();
         assert_eq!(file.set_as_root, Item::Hidden);
         assert_eq!(file.set_as_folder, Item::Hidden);
         assert_eq!(file.copy_path, Item::Enabled);
+        assert!(matches!(file.open_diff, Item::Disabled(_)));
+        assert_eq!(file.open_file, Item::Enabled);
     }
 
     #[test]

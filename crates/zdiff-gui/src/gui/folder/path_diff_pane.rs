@@ -14,11 +14,13 @@ use zdiff_folder::{
 };
 
 use crate::folder::{
+    file_pairs::FilePairs,
     folder_keymap::FolderAction,
     fs_tree::{
         CursorRowsCache, DiffState, FileSystemView, FolderTreeCtx, TreeMode, TreeTable,
         TwoFolderTable, draw_ui_folder_tree,
     },
+    open_file::OpenFileSettings,
     panes::{PathDiffView, ViewChoice, view_switch},
     status_line::ToolMessage,
     tree_compare::TreeCompare,
@@ -35,6 +37,7 @@ pub struct PathDiffPaneCtx<'a, 'b> {
 
     // User Interaction State
     pub diff_tool_config: &'a DiffToolConfig,
+    pub open_file: &'a OpenFileSettings,
     pub tool_message: &'a mut Option<ToolMessage>,
     pub path_filter: &'a mut PathFilter,
     pub filter_presets: &'a mut FilterPresets,
@@ -44,6 +47,7 @@ pub struct PathDiffPaneCtx<'a, 'b> {
     pub details: &'a mut bool,
     pub tolerance: &'a mut Tolerance,
     pub tree_compare: &'a TreeCompare,
+    pub file_pairs: &'a mut FilePairs,
     pub find: &'a mut TreeFindView<'b>,
     /// A widget had keyboard focus when the frame started, so the tree's keys are not
     /// for the cursor.
@@ -275,6 +279,7 @@ impl PathDiffPane {
                 rows_id: ctx.path_diff_view.rows_id,
                 root_requests: ctx.path_diff_view.root_requests,
                 diff_tool_config: ctx.diff_tool_config,
+                open_file: ctx.open_file,
                 tool_message: ctx.tool_message,
                 cursor: &mut self.cursor,
                 rows_cache: &mut self.rows_cache,
@@ -287,6 +292,7 @@ impl PathDiffPane {
             },
             TreeMode::TwoFolder(TwoFolderTable {
                 compare: ctx.tree_compare,
+                file_pairs: ctx.file_pairs,
                 likeness_bar: *ctx.likeness_bar,
                 details: *ctx.details,
                 tolerance: ctx.tolerance,

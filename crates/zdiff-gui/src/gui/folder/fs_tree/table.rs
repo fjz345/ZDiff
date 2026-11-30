@@ -2,6 +2,7 @@ use super::*;
 
 pub struct TwoFolderTable<'a, 'b> {
     pub compare: &'a TreeCompare,
+    pub file_pairs: &'a mut FilePairs,
     pub likeness_bar: bool,
     pub details: bool,
     pub tolerance: &'a Tolerance,
@@ -39,6 +40,7 @@ pub struct FolderTreeCtx<'a> {
     pub rows_id: RowsId,
     pub root_requests: &'a mut RootRequests,
     pub diff_tool_config: &'a DiffToolConfig,
+    pub open_file: &'a OpenFileSettings,
     pub tool_message: &'a mut Option<ToolMessage>,
     pub cursor: &'a mut TreeCursor,
     pub rows_cache: &'a mut CursorRowsCache,
@@ -63,6 +65,7 @@ pub fn draw_ui_folder_tree(
         rows_id,
         root_requests,
         diff_tool_config,
+        open_file,
         tool_message,
         cursor,
         rows_cache,
@@ -141,6 +144,22 @@ pub fn draw_ui_folder_tree(
         let target = match action {
             FolderAction::NextDiff => cursor.next_diff(cursor_rows),
             FolderAction::PrevDiff => cursor.prev_diff(cursor_rows),
+            FolderAction::OpenDiff | FolderAction::OpenFile => {
+                let Some(CursorRequest::Open(rel_path)) = cursor.enter(cursor_rows) else {
+                    continue;
+                };
+                let Some(entry) = visible_rows.iter().find(|row| row.rel_path == rel_path) else {
+                    log::error!("open for a row that isn't there: {rel_path}");
+                    continue;
+                };
+                let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+                *tool_message = if *action == FolderAction::OpenDiff {
+                    on_row_item_clicked(views[0], views[1], entry, diff_tool_config)
+                } else {
+                    open_row_file(views, entry, left_else_right(entry), open_file)
+                };
+                continue;
+            }
             FolderAction::Refresh
             | FolderAction::Find
             | FolderAction::KeepThis
@@ -231,6 +250,7 @@ pub fn draw_ui_folder_tree(
     let mut center_clicked_row = None;
     let mut center_double_clicked_row = None;
     let mut row_action = None;
+    let mut pair_edit = None;
     let mut chip_event = None;
 
     let (mut two_folder, pending_deletion, mut node_columns, mut extra_menu) = match mode {
@@ -242,6 +262,16 @@ pub fn draw_ui_folder_tree(
             ..
         } => (None, Some(pending_deletion), Some(columns), Some(row_menu)),
     };
+    let marked = two_folder
+        .as_ref()
+        .and_then(|t| t.file_pairs.marked())
+        .map(|(side, rel_path)| (side, rel_path.to_owned()));
+    let pairing = two_folder.is_some().then(|| Pairing {
+        rows: visible_rows,
+        marked: marked
+            .as_ref()
+            .map(|(side, rel_path)| (*side, rel_path.as_str())),
+    });
     let shown = shown_sides(two_folder.as_ref().is_some_and(|t| t.swapped));
     let (find_matcher, match_path, find_chip_query) =
         two_folder
@@ -286,6 +316,7 @@ pub fn draw_ui_folder_tree(
                     pending,
                     row_height,
                     diff_tool_config,
+                    open_file,
                     find_matcher,
                     match_path,
                     meta: two_folder_mode.then(|| RowMeta {
@@ -293,6 +324,7 @@ pub fn draw_ui_folder_tree(
                         column: meta_column,
                         shown,
                     }),
+                    pairing,
                 }
             };
             let mut side_cell = |i: usize, side: usize, ui: &mut egui::Ui| {
@@ -322,6 +354,9 @@ pub fn draw_ui_folder_tree(
                 }
                 if cell.action.is_some() {
                     row_action = cell.action;
+                }
+                if cell.pair_edit.is_some() {
+                    pair_edit = cell.pair_edit;
                 }
             };
 
@@ -498,6 +533,9 @@ pub fn draw_ui_folder_tree(
     }
     if let Some(two_folder) = two_folder {
         two_folder.find.chip_event = chip_event;
+        if let Some(edit) = pair_edit {
+            two_folder.file_pairs.request(edit);
+        }
     }
 
     if let Some(entry) = toggle_row {

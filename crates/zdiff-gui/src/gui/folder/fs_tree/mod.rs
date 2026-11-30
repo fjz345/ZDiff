@@ -35,7 +35,9 @@ use zcommon_ui::pane::{error_state, loading_state};
 use zcommon_ui::style_window::role_color;
 use zcommon_ui::table::{Rows, Split, SplitColumn, SplitTable};
 
+use crate::folder::file_pairs::{FilePairs, PairEdit, Pairing, pair_menu, show_pair_menu};
 use crate::folder::folder_keymap::FolderAction;
+use crate::folder::open_file::{self, FileOpener, OpenFileSettings};
 use crate::folder::revision_open::{self, RevisionOpen, is_revision};
 use crate::folder::roots::Side;
 use crate::folder::status_line::ToolMessage;

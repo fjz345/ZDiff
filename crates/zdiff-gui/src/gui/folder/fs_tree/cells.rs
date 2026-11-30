@@ -46,14 +46,7 @@ pub(super) fn on_row_item_clicked(
                 |model: &FileSystemModel, id: FsNodeId| (model.content().clone(), model.path(id));
             let sides = [side(left_model, path1), side(right_model, path2)];
             if diff_tool.is_bundled() {
-                match in_app_pair(sides) {
-                    Ok(pair) => message.open_in_app = Some(pair),
-                    Err(err) => {
-                        let error = format!("diffing failed: {}: {err}", entry.rel_path);
-                        log::error!("{error}");
-                        message.error = Some(error);
-                    }
-                }
+                open_in_app(&mut message, sides.map(Some), "diffing", &entry.rel_path);
                 return Some(message);
             }
             let exe = match resolve_tool_exe(&diff_tool.exe_path) {
@@ -85,7 +78,8 @@ pub(super) fn on_row_item_clicked(
                 message.error = Some(error);
                 return Some(message);
             };
-            let (left_name, right_name) = folder_labels(&entry.rel_path);
+            let (left_name, _) = folder_labels(entry.side_rel_path(0));
+            let (_, right_name) = folder_labels(entry.side_rel_path(1));
             let result = open_diff_tool(
                 &exe,
                 diff_tool,
@@ -114,16 +108,78 @@ pub(super) fn on_row_item_clicked(
     }
 }
 
-fn in_app_pair(sides: [(ContentSource, PathBuf); 2]) -> io::Result<[UniversalPath; 2]> {
-    let [left, right] = sides.map(|(content, path)| match content {
+// Every in-app open, a diff or a file alone, goes through here.
+fn open_in_app(
+    message: &mut ToolMessage,
+    sides: [Option<(ContentSource, PathBuf)>; 2],
+    what: &str,
+    rel_path: &str,
+) {
+    match sides.map(|side| side.map_or(Ok(UniversalPath::default()), in_app_path)) {
+        [Ok(left), Ok(right)] => message.open_in_app = Some([left, right]),
+        [Err(err), _] | [_, Err(err)] => {
+            let error = format!("{what} failed: {rel_path}: {err}");
+            log::error!("{error}");
+            message.error = Some(error);
+        }
+    }
+}
+
+fn in_app_path((content, path): (ContentSource, PathBuf)) -> io::Result<UniversalPath> {
+    match content {
         ContentSource::Disk => Ok(UniversalPath::Local(path)),
         ContentSource::Git(content) => {
             git_node(&content, &path).map(|(file, revision)| UniversalPath::Git(file, revision))
         }
         ContentSource::Depot(content) => depot_node(&content, &path)
             .map(|(file, revision)| UniversalPath::Depot(file, Some(revision))),
-    });
-    Ok([left?, right?])
+    }
+}
+
+pub(super) fn left_else_right(entry: &VisibleRowTwoFolderDiff) -> usize {
+    usize::from(entry.diff_state.first().is_none())
+}
+
+pub(super) fn open_row_file(
+    views: [Option<&FileSystemView>; 2],
+    entry: &VisibleRowTwoFolderDiff,
+    side: usize,
+    settings: &OpenFileSettings,
+) -> Option<ToolMessage> {
+    let ids = [entry.diff_state.first(), entry.diff_state.second()];
+    let (Some(view), Some(id)) = (views[side], ids[side]) else {
+        log::info!("nothing to open, {} is not on that side", entry.rel_path);
+        return None;
+    };
+    let model = &view.file_system;
+    if model.get_node(id).is_some_and(|node| node.is_dir()) {
+        log::info!("nothing to open, {} is a folder on that side", entry.rel_path);
+        return None;
+    }
+    let (content, path) = (model.content().clone(), model.path(id));
+    let mut message = ToolMessage::default();
+    let launched = if let Some(reason) = settings.blocked(&content) {
+        Err(reason.to_owned())
+    } else {
+        match settings.opener {
+            FileOpener::ZDiff => {
+                let mut sides = [None, None];
+                sides[side] = Some((content, path));
+                open_in_app(&mut message, sides, "opening", &entry.rel_path);
+                Ok(())
+            }
+            FileOpener::DefaultApp => open_file::spawn(open_file::default_app_command(&path)),
+            FileOpener::Command => {
+                open_file::custom_command(settings, &path).and_then(open_file::spawn)
+            }
+        }
+    };
+    if let Err(err) = launched {
+        let error = format!("opening failed: {}: {err}", entry.rel_path);
+        log::error!("{error}");
+        message.error = Some(error);
+    }
+    (message != ToolMessage::default()).then_some(message)
 }
 
 /// `flat_rel_path`: in flat mode, the row's relative path, drawn instead of the indented name and
@@ -444,9 +500,11 @@ pub(super) struct RowCell<'a> {
     pub(super) pending: bool,
     pub(super) row_height: f32,
     pub(super) diff_tool_config: &'a DiffToolConfig,
+    pub(super) open_file: &'a OpenFileSettings,
     pub(super) find_matcher: Option<&'a Matcher>,
     pub(super) match_path: bool,
     pub(super) meta: Option<RowMeta>,
+    pub(super) pairing: Option<Pairing<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -555,6 +613,7 @@ pub(super) struct SideCell {
     pub(super) clicked: bool,
     pub(super) toggle: bool,
     pub(super) action: Option<RowAction>,
+    pub(super) pair_edit: Option<PairEdit>,
 }
 
 /// Draws one side of a row that `two_folder_cursor_rows` doesn't hide. `clicked` is a click
@@ -574,19 +633,22 @@ pub(super) fn render_side_cell(
         pending,
         row_height,
         diff_tool_config,
+        open_file,
         find_matcher,
         match_path,
         meta,
+        pairing,
     } = *row;
+    let side_rel_path = entry.side_rel_path(side);
     let highlight = find_matcher.map_or_else(Vec::new, |matcher| {
         drawn_ranges(
             matcher,
             match_path,
-            &entry.rel_path,
+            side_rel_path,
             layout == RowLayout::RelPaths,
         )
     });
-    let rel_path = |shown: RowLayout| (layout == shown).then_some(entry.rel_path.as_str());
+    let rel_path = |shown: RowLayout| (layout == shown).then_some(side_rel_path);
     let flat_rel_path = rel_path(RowLayout::RelPaths);
     let list_rel_path = rel_path(RowLayout::FileList);
     let depth = if list_rel_path.is_some() {
@@ -611,6 +673,15 @@ pub(super) fn render_side_cell(
         column.paint(ui, stats[side], dimmed);
         ui.set_clip_rect(clip.with_max_x(clip.right() - column.width()));
     }
+    let open_diff = || on_row_item_clicked(views[0], views[1], entry, diff_tool_config);
+    let open_this_file = || open_row_file(views, entry, side, open_file);
+    let double_click_open = || {
+        if open_file.double_click_opens_file {
+            open_this_file()
+        } else {
+            open_diff()
+        }
+    };
     let mut select = false;
     let mut toggle = false;
     let label = render_diff_side(
@@ -632,7 +703,7 @@ pub(super) fn render_side_cell(
             highlight: &highlight,
         },
         || select = true,
-        || *tool_message = on_row_item_clicked(views[0], views[1], entry, diff_tool_config),
+        || *tool_message = double_click_open(),
         || toggle = true,
     );
     let label = match meta.zip(stats) {
@@ -653,7 +724,7 @@ pub(super) fn render_side_cell(
 
     if label.is_some() && cell.double_clicked() {
         if !entry.is_dir {
-            *tool_message = on_row_item_clicked(views[0], views[1], entry, diff_tool_config);
+            *tool_message = double_click_open();
         } else if flat_rel_path.is_none() {
             toggle = true;
         }
@@ -672,7 +743,10 @@ pub(super) fn render_side_cell(
     // Labels take their own clicks, so the cell alone misses a right-click on the name.
     let response = label.map_or(cell.clone(), |label| cell | label);
     let mut action = None;
-    if let Some(menu) = row_menu(entries, menu_side) {
+    let mut pair_edit = None;
+    let open_file_blocked =
+        views[side].and_then(|view| open_file.blocked(view.file_system.content()));
+    if let Some(menu) = row_menu(entries, menu_side, open_file_blocked) {
         response.context_menu(|ui| {
             let paths = [0, 1].map(|i| {
                 let (view, id) = (views[i]?, ids[i]?);
@@ -680,17 +754,36 @@ pub(super) fn render_side_cell(
             });
             let paths = [0, 1].map(|i| paths[i].as_deref());
             action = show_row_menu(ui, &menu, paths, menu_side);
+            if let Some(pairing) = pairing {
+                let pair = pair_menu(entry, menu_side, pairing);
+                pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
+            }
             if let (Some(extra_menu), Some(id)) = (extra_menu, ids[side]) {
                 extra_menu(ui, id);
             }
         });
     }
+    // The menu's click comes frames after the right-click, so only this cell still knows the row.
+    let action = match action {
+        Some(RowAction::OpenDiff) => {
+            *tool_message = open_diff();
+            None
+        }
+        Some(RowAction::OpenFile) => {
+            *tool_message = open_this_file();
+            None
+        }
+        action => action,
+    };
     SideCell {
         clicked: select || response.clicked() || response.secondary_clicked(),
         toggle,
         action,
+        pair_edit,
     }
 }
+
+const MANUAL_PAIR_GLYPH: &str = "🔗";
 
 pub(super) struct CenterCell {
     pub(super) clicked: bool,
@@ -756,6 +849,17 @@ pub(super) fn render_center_cell(
             CenterSlot::State => {
                 let symbol_rect =
                     egui::Rect::from_center_size(rect.center(), egui::vec2(width, body_height));
+                if entry.manually_paired_with.is_some() {
+                    let link_rect = egui::Rect::from_x_y_ranges(
+                        symbol_rect.center().x + 0.5 * body_height..=symbol_rect.right(),
+                        symbol_rect.y_range(),
+                    );
+                    let font = egui::TextStyle::Small.resolve(ui.style());
+                    let color = ui.visuals().text_color().gamma_multiply(opacity);
+                    paint_centered(ui, link_rect, MANUAL_PAIR_GLYPH, font, color);
+                    ui.interact(link_rect, ui.id().with(("pair", i)), egui::Sense::hover())
+                        .on_hover_text("Paired manually - right-click > Unpair");
+                }
                 let Some((symbol, role)) = diff_state_symbol(&entry.diff_state) else {
                     ui.put(symbol_rect, egui::Spinner::new().size(body_height))
                         .on_hover_text("not compared");

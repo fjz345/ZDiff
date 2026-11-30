@@ -106,6 +106,8 @@ pub struct ZApp {
     frame_stats: FrameStats,
     #[serde(default)]
     pub(crate) show_frame_breakdown: bool,
+    #[serde(skip)]
+    no_save: bool,
 }
 
 impl ZApp {
@@ -155,6 +157,8 @@ impl ZApp {
     }
 
     pub(super) fn launch(&mut self, args: Vec<OsString>) {
+        let (no_save, args) = cli::take_no_save_flag(args);
+        self.no_save = no_save;
         let ctx = self
             .state
             .as_mut()
@@ -210,6 +214,7 @@ impl ZApp {
             window_memory: WindowMemory::default(),
             frame_stats: FrameStats::default(),
             show_frame_breakdown: false,
+            no_save: false,
         }
     }
 
@@ -265,6 +270,9 @@ impl eframe::App for ZApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if self.no_save {
+            return;
+        }
         self.window_memory.keep_restorable(storage);
         if let Some(state) = self.state.as_mut() {
             state.ctx_mut().remember_paths(&std::env::temp_dir());
@@ -273,6 +281,10 @@ impl eframe::App for ZApp {
             storage.set_string(eframe::APP_KEY, json);
             log::debug!("App state saved");
         }
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        !self.no_save
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

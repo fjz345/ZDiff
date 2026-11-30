@@ -8,8 +8,10 @@ use zdiff_folder::{external_diff_tool::DiffToolConfig, filter::PathFilter};
 
 use crate::folder::{
     duplicate_files_pane::DuplicateFilesPaneCtx,
+    file_pairs::FilePairs,
     folder_keymap::FolderAction,
     fs_tree::{FileSystemView, RowsId, VisibleRowTwoFolderDiff},
+    open_file::OpenFileSettings,
     path_diff_pane::{FilterPresets, PaneView, PathDiffPaneCtx},
     status_line::ToolMessage,
     tree_compare::TreeCompare,
@@ -79,6 +81,7 @@ pub struct TreeBehavior<'a, 'b> {
     pub conflict_map: &'a mut HashMap<String, Vec<PathBuf>>,
     pub conflict_map_resolved: &'a mut HashMap<String, PathBuf>,
     pub diff_tool_config: &'a DiffToolConfig,
+    pub open_file: &'a OpenFileSettings,
     pub tool_message: &'a mut Option<ToolMessage>,
     pub path_filter: &'a mut PathFilter,
     pub filter_presets: &'a mut FilterPresets,
@@ -89,6 +92,7 @@ pub struct TreeBehavior<'a, 'b> {
     pub details: &'a mut bool,
     pub tolerance: &'a mut Tolerance,
     pub tree_compare: &'a TreeCompare,
+    pub file_pairs: &'a mut FilePairs,
     pub find: &'a mut TreeFindView<'b>,
     pub keyboard_taken: bool,
     pub actions: &'a [FolderAction],
@@ -99,6 +103,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
     pub fn create_path_diff_ctx<'c>(&'c mut self) -> PathDiffPaneCtx<'c, 'b> {
         PathDiffPaneCtx {
             diff_tool_config: self.diff_tool_config,
+            open_file: self.open_file,
             tool_message: self.tool_message,
             path_filter: self.path_filter,
             filter_presets: self.filter_presets,
@@ -108,6 +113,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
             details: self.details,
             tolerance: self.tolerance,
             tree_compare: self.tree_compare,
+            file_pairs: self.file_pairs,
             find: self.find,
             path_diff_view: self.path_diff_view,
             keyboard_taken: self.keyboard_taken,
@@ -127,6 +133,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
             tree_sort: self.tree_sort,
             duplicates_filter: self.duplicates_filter,
             diff_tool_config: self.diff_tool_config,
+            open_file: self.open_file,
             tool_message: self.tool_message,
             keyboard_taken: self.keyboard_taken,
 

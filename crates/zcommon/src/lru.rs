@@ -144,6 +144,16 @@ impl<K: Hash + Eq, V> LruMap<K, V> {
         Some(&entry.value)
     }
 
+    pub fn remove<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let entry = self.entries.remove(key)?;
+        self.bytes -= entry.bytes;
+        Some(entry.value)
+    }
+
     pub fn insert(&mut self, key: K, value: V, bytes: usize) {
         if let Some(replaced) = self.entries.remove(&key) {
             self.bytes -= replaced.bytes;
@@ -347,6 +357,18 @@ mod tests {
         map.insert(1, "uno", 10);
         assert_eq!(map.get(&1), Some(&"uno"));
         assert_eq!(map.bytes, 10);
+    }
+
+    #[test]
+    fn a_removed_map_entry_misses_and_frees_its_bytes() {
+        let mut map = LruMap::new(100);
+        map.insert(1, "one", 60);
+        assert_eq!(map.remove(&1), Some("one"));
+        assert_eq!(map.remove(&1), None);
+        map.insert(2, "two", 60);
+        assert_eq!(map.get(&1), None);
+        assert_eq!(map_keys(&map), [2]);
+        assert_eq!(map.bytes, 60);
     }
 
     #[test]

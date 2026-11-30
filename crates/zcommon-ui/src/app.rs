@@ -28,6 +28,7 @@ pub fn start_logging(app_id: &str, install_backtrace: impl FnOnce()) -> (Vec<OsS
 pub fn run<A>(
     app_id: &str,
     icon_png: &[u8],
+    persist_window: bool,
     new_app: impl FnOnce() -> A + 'static,
     init: impl FnOnce(&mut A, &eframe::CreationContext<'_>) + 'static,
 ) -> eframe::Result
@@ -42,6 +43,7 @@ where
                 eframe::icon_data::from_png_bytes(icon_png).expect("embedded icon.png decodes"),
             ),
         vsync: crate::vsync::load(app_id),
+        persist_window,
         ..Default::default()
     };
     let event_loop = EventLoop::<eframe::UserEvent>::with_user_event().build()?;

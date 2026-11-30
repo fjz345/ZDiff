@@ -760,7 +760,7 @@ pub fn find_on_path(name: &Path) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-fn split_args(args: &str) -> Result<Vec<String>, TemplateError> {
+pub fn split_args(args: &str) -> Result<Vec<String>, TemplateError> {
     let mut split = Vec::new();
     let mut current: Option<String> = None;
     let mut quoted = false;

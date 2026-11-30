@@ -42,16 +42,18 @@ pub static STATS_ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 const APP_ID: &str = "ZDiff";
 
 pub fn run() -> ExitCode {
-    let _ = zcommon_ui::app::start_logging(APP_ID, || {
+    let (args, _) = zcommon_ui::app::start_logging(APP_ID, || {
         #[cfg(feature = "pretty-backtrace")]
         color_backtrace::install();
     });
+    let (no_save, _) = cli::take_no_save_flag(args);
 
     let exit_code = Arc::new(AtomicU8::new(0));
     let app_exit_code = exit_code.clone();
     let result = zcommon_ui::app::run(
         APP_ID,
         include_bytes!("../../img/icon.png"),
+        !no_save,
         ZApp::new,
         move |app, cc| {
             app.report_exit_code_to(app_exit_code);

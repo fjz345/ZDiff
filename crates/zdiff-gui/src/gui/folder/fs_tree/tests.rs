@@ -1,9 +1,10 @@
 use crate::folder::fs_tree::{
     ContentWidths, CursorRowsCache, DiffState, EXPANDER_WIDTH, FileSystemView, FolderTotals,
     RowLayout, RowsId, TREE_INDENT, TreeTable, VisibleRowTwoFolderDiff, aggregate_folder_state,
-    apply_blueprint_results, apply_cursor_request, cursor_keys, folder_totals, side_width,
-    single_side_rows, tree_hidden, two_folder_cursor_rows,
+    apply_blueprint_results, apply_cursor_request, cursor_keys, folder_totals, left_else_right,
+    open_row_file, side_width, single_side_rows, tree_hidden, two_folder_cursor_rows,
 };
+use crate::folder::open_file::{FileOpener, OpenFileSettings};
 use crate::folder::revision_open;
 use crate::folder::status_line::ToolMessage;
 use crate::folder::tree_compare::pending_pairs;
@@ -282,6 +283,7 @@ fn build_tolerant_from_states(
         filter,
         &KindTable::default(),
         tolerance,
+        &[],
         |rel_path, _| (states.get(rel_path).copied(), None),
         |_, _| None,
     )
@@ -464,6 +466,7 @@ fn build_with_likeness(
         &PathFilter::default(),
         &KindTable::default(),
         tolerance,
+        &[],
         |rel_path, _| {
             pairs
                 .iter()
@@ -656,6 +659,186 @@ fn a_file_facing_a_folder_is_different_without_a_compare() {
 
     assert_eq!(kind_at(&rows, "x"), "Different");
     assert!(pending_pairs(&rows, [Some(&left), Some(&right)]).is_empty());
+}
+
+fn pairable_trees() -> (TempDir, TempDir) {
+    let (left, right) = (tempdir().unwrap(), tempdir().unwrap());
+    write_files(
+        left.path(),
+        &[
+            ("file1.txt", "1"),
+            ("src/a.txt", "a"),
+            ("x/c.txt", "c"),
+            ("both.txt", "b"),
+        ],
+    );
+    write_files(
+        right.path(),
+        &[
+            ("file2.txt", "1"),
+            ("src/b.png", "a"),
+            ("y/d.txt", "c"),
+            ("both.txt", "b"),
+        ],
+    );
+    (left, right)
+}
+
+fn build_paired(
+    left: &FileSystemView,
+    right: &FileSystemView,
+    pairs: &[[&str; 2]],
+    states: &PairStates,
+) -> Vec<VisibleRowTwoFolderDiff> {
+    let pairs: Vec<[String; 2]> = pairs.iter().map(|pair| pair.map(str::to_owned)).collect();
+    FileSystemView::build_two_folder_diff_rows(
+        Some(left),
+        Some(right),
+        &PathFilter::default(),
+        &KindTable::default(),
+        &Tolerance::default(),
+        &pairs,
+        |rel_path, _| (states.get(rel_path).copied(), None),
+        |_, _| None,
+    )
+    .unwrap()
+}
+
+fn paired_rows(rows: &[VisibleRowTwoFolderDiff]) -> Vec<(&str, &'static str, Option<&str>)> {
+    rows.iter()
+        .map(|row| {
+            let paired_with = row.manually_paired_with.as_deref();
+            (
+                row.rel_path.as_str(),
+                state_kind(&row.diff_state),
+                paired_with,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_manual_pair_shows_two_one_sided_files_as_one_compared_row() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let states = PairStates::from([
+        ("file1.txt".to_owned(), PairState::Same),
+        ("both.txt".to_owned(), PairState::Same),
+    ]);
+
+    let rows = build_paired(&left, &right, &[["file1.txt", "file2.txt"]], &states);
+
+    assert_eq!(
+        paired_rows(&rows),
+        [
+            ("", "Different", None),
+            ("both.txt", "Same", None),
+            ("file1.txt", "Same", Some("file2.txt")),
+            ("src", "Different", None),
+            ("src/a.txt", "OnlyInFirst", None),
+            ("src/b.png", "OnlyInSecond", None),
+            ("x", "OnlyInFirst", None),
+            ("x/c.txt", "OnlyInFirst", None),
+            ("y", "OnlyInSecond", None),
+            ("y/d.txt", "OnlyInSecond", None),
+        ]
+    );
+    let file2 = right
+        .file_system
+        .find_path(right_dir.path().join("file2.txt"));
+    let paired = rows.iter().find(|row| row.rel_path == "file1.txt").unwrap();
+    assert_eq!(paired.diff_state.second(), file2);
+    let unknown = build_paired(
+        &left,
+        &right,
+        &[["file1.txt", "file2.txt"]],
+        &PairStates::new(),
+    );
+    assert_eq!(kind_at(&unknown, "file1.txt"), "Pending");
+}
+
+#[test]
+fn a_manual_pair_counts_in_its_folders_and_takes_each_sides_kind_and_the_left_place() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let states = PairStates::from([
+        ("src/a.txt".to_owned(), PairState::Same),
+        ("x/c.txt".to_owned(), PairState::Different),
+    ]);
+    let pairs = [["src/a.txt", "src/b.png"], ["x/c.txt", "y/d.txt"]];
+
+    let rows = build_paired(&left, &right, &pairs, &states);
+
+    let at = |rel_path: &str| rows.iter().find(|row| row.rel_path == rel_path).unwrap();
+    assert_eq!(kind_at(&rows, "src"), "Same");
+    assert_eq!(kind_at(&rows, "src/a.txt"), "Same");
+    assert_eq!(
+        at("src/a.txt").file_kinds,
+        [Some(FileKind::Text), Some(FileKind::Image)]
+    );
+    assert_eq!(kind_at(&rows, "x/c.txt"), "Different");
+    assert_eq!(at("x/c.txt").depth, 2);
+    assert_eq!(kind_at(&rows, "y"), "OnlyInSecond");
+    for gone in ["src/b.png", "y/d.txt"] {
+        assert!(rows.iter().all(|row| row.rel_path != gone), "{gone}");
+    }
+}
+
+#[test]
+fn a_pairing_of_anything_but_two_one_sided_files_is_ignored() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let unpaired = build_paired(&left, &right, &[], &PairStates::new());
+
+    let ignored = [
+        ["both.txt", "file2.txt"],
+        ["file1.txt", "both.txt"],
+        ["file1.txt", "gone.txt"],
+        ["x", "y"],
+        ["file2.txt", "file1.txt"],
+    ];
+    for pair in ignored {
+        let rows = build_paired(&left, &right, &[pair], &PairStates::new());
+        assert_eq!(rows, unpaired, "{pair:?}");
+    }
+}
+
+#[test]
+fn a_manual_pair_across_folders_folds_with_the_left_files_folders_only() {
+    let (left_dir, right_dir) = pairable_trees();
+    let (mut left, mut right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let rows = build_paired(&left, &right, &[["x/c.txt", "y/d.txt"]], &PairStates::new());
+    let hidden = |left: &FileSystemView, right: &FileSystemView| {
+        let cursor_rows = two_folder_cursor_rows(Some(left), Some(right), &rows, false);
+        let paired = cursor_rows.iter().find(|row| row.rel_path == "x/c.txt");
+        paired.unwrap().hidden
+    };
+
+    right.toggle_collapse(find_id_by_rel_path(&right.file_system, right_dir.path(), "y"));
+    assert!(!hidden(&left, &right));
+    left.toggle_collapse(find_id_by_rel_path(&left.file_system, left_dir.path(), "x"));
+    assert!(hidden(&left, &right));
+}
+
+#[test]
+fn blueprint_results_reach_each_side_of_a_manual_pair_by_its_own_path() {
+    let (left_dir, right_dir) = (tempdir().unwrap(), tempdir().unwrap());
+    write_files(left_dir.path(), &[("a.uasset", "a")]);
+    write_files(right_dir.path(), &[("b.uasset", "b")]);
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let pairs = [["a.uasset", "b.uasset"]];
+    let mut rows = build_paired(&left, &right, &pairs, &PairStates::new());
+
+    apply_blueprint_results(
+        &mut rows,
+        [Some(left_dir.path()), Some(right_dir.path())],
+        &[(right_dir.path().join("b.uasset"), true)],
+    );
+
+    assert_eq!(
+        blueprint_columns(&rows),
+        [("", [false, false]), ("a.uasset", [false, true])]
+    );
 }
 
 fn blacklist(text: &str) -> PathFilter {
@@ -1326,6 +1509,7 @@ fn rows_carry_each_sides_file_kind_from_the_table_and_none_for_folders() {
         &PathFilter::default(),
         &kinds,
         &Tolerance::default(),
+        &[],
         |_, _| (None, None),
         |_, _| None,
     )
@@ -1394,6 +1578,7 @@ fn rows_check_each_sides_uasset_files_and_carry_known_blueprints() {
         &PathFilter::default(),
         &KindTable::default(),
         &Tolerance::default(),
+        &[],
         |_, _| (None, None),
         |path, meta| {
             let path = path();
@@ -1437,6 +1622,7 @@ fn blueprint_results_patch_the_matching_side_of_the_rows() {
         &PathFilter::default(),
         &KindTable::default(),
         &Tolerance::default(),
+        &[],
         |_, _| (None, None),
         |_, _| None,
     )
@@ -2060,6 +2246,69 @@ fn a_git_or_depot_row_opened_with_the_default_tool_asks_for_the_revision_paths()
 }
 
 #[test]
+fn opening_a_file_alone_puts_it_on_its_side_and_only_zdiff_opens_a_revision() {
+    let (left_dir, right_dir) = two_folder_trees();
+    let git = ContentSource::Git(GitContent {
+        model_root: left_dir.path().to_path_buf(),
+        repo_root: PathBuf::from("D:/repo"),
+        dir: "src".into(),
+        commit: Some("abc".into()),
+    });
+    let left = revision_view(left_dir.path(), git);
+    let right = load_view(right_dir.path());
+    let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
+    let row = |rel_path: &str| rows.iter().find(|row| row.rel_path == rel_path).unwrap();
+    let views = [Some(&left), Some(&right)];
+    let zdiff = OpenFileSettings::default();
+
+    let left_revision = UniversalPath::Git(
+        PathBuf::from("D:/repo").join("src").join("b.txt"),
+        GitRev::Rev("abc".into()),
+    );
+    assert_eq!(
+        open_row_file(views, row("b.txt"), 0, &zdiff),
+        in_app_open([left_revision, UniversalPath::default()])
+    );
+    let right_file = UniversalPath::Local(right_dir.path().join("b.txt"));
+    assert_eq!(
+        open_row_file(views, row("b.txt"), 1, &zdiff),
+        in_app_open([UniversalPath::default(), right_file])
+    );
+
+    let default_app = OpenFileSettings {
+        opener: FileOpener::DefaultApp,
+        ..OpenFileSettings::default()
+    };
+    let blocked = open_row_file(views, row("b.txt"), 0, &default_app).unwrap();
+    assert_eq!(blocked.open_in_app, None);
+    assert!(blocked.error.unwrap().contains("Not a file on disk"));
+
+    assert_eq!(open_row_file(views, row("left_only.txt"), 1, &zdiff), None);
+    assert_eq!(left_else_right(row("left_only.txt")), 0);
+    assert_eq!(left_else_right(row("right_only.txt")), 1);
+    assert_eq!(left_else_right(row("b.txt")), 0);
+}
+
+#[test]
+fn opening_a_file_alone_opens_nothing_on_the_side_where_the_row_is_a_folder() {
+    let (left_dir, right_dir) = (tempdir().unwrap(), tempdir().unwrap());
+    write_files(left_dir.path(), &[("x", "")]);
+    write_files(right_dir.path(), &[("x/inner.txt", "")]);
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let rows = build_from_states(&left, &right, &PairStates::new(), &PathFilter::default());
+    let x = rows.iter().find(|row| row.rel_path == "x").unwrap();
+    let views = [Some(&left), Some(&right)];
+    let zdiff = OpenFileSettings::default();
+
+    assert_eq!(open_row_file(views, x, 1, &zdiff), None);
+    let left_file = UniversalPath::Local(left_dir.path().join("x"));
+    assert_eq!(
+        open_row_file(views, x, 0, &zdiff),
+        in_app_open([left_file, UniversalPath::default()])
+    );
+}
+
+#[test]
 fn a_non_bundled_tool_asks_for_none() {
     let message = open_b_txt(&missing_tool_config(vec![FileKind::Text], true)).unwrap();
     assert_eq!(message.open_in_app, None);
@@ -2311,6 +2560,7 @@ fn next_and_prev_diff_skip_similar_files() {
         file_kinds: [None, None],
         blueprints: [false, false],
         folder_likeness: None,
+        manually_paired_with: None,
     };
     let rows = [
         row("", DiffState::Different(0, 0)),
@@ -2339,6 +2589,7 @@ fn next_and_prev_diff_skip_pending_files() {
         file_kinds: [None, None],
         blueprints: [false, false],
         folder_likeness: None,
+        manually_paired_with: None,
     };
     let rows = [
         row("", true, DiffState::Different(0, 0)),
@@ -2470,6 +2721,7 @@ fn anchor_rows(rel_paths: &[&str]) -> (Vec<VisibleRowTwoFolderDiff>, Vec<usize>)
             file_kinds: [None, None],
             blueprints: [false, false],
             folder_likeness: None,
+            manually_paired_with: None,
         })
         .collect();
     (rows, (1..rel_paths.len()).collect())

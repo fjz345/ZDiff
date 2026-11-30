@@ -62,6 +62,16 @@ pub struct VisibleRowTwoFolderDiff {
     pub file_kinds: [Option<FileKind>; 2],
     pub blueprints: [bool; 2],
     pub folder_likeness: Option<FolderLikeness>,
+    pub manually_paired_with: Option<String>,
+}
+
+impl VisibleRowTwoFolderDiff {
+    pub fn side_rel_path(&self, side: usize) -> &str {
+        match (side, &self.manually_paired_with) {
+            (1, Some(right)) => right,
+            _ => &self.rel_path,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -242,6 +252,7 @@ impl FileSystemView {
         filter: &PathFilter,
         kinds: &KindTable,
         tolerance: &Tolerance,
+        manual_pairs: &[[String; 2]],
         mut pair_state: impl FnMut(&str, [&FsNode; 2]) -> (Option<PairState>, Option<f64>),
         mut blueprint: impl FnMut(&dyn Fn() -> PathBuf, FileMeta) -> Option<bool>,
     ) -> io::Result<Vec<VisibleRowTwoFolderDiff>> {
@@ -317,6 +328,7 @@ impl FileSystemView {
                 left.is_some() || right.is_some()
             });
         }
+        let paired_with = merge_manual_pairs(&mut entries_map, manual_pairs);
 
         let num_files_and_folders_1 = file_system_1
             .map(|f| f.file_system.total_files_and_folders())
@@ -373,16 +385,18 @@ impl FileSystemView {
                 (None, None) => panic!("unreachable"),
             };
 
-            let extension = Path::new(rel_path)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            let file_kind = |side: &Option<(FsNodeId, &FsNode, FsNodeDepth)>| {
+            let manually_paired_with = paired_with.get(rel_path.as_str()).copied();
+            let extension = file_extension(rel_path);
+            let right_extension = manually_paired_with.map_or(extension, file_extension);
+            let file_kind = |side: &Option<(FsNodeId, &FsNode, FsNodeDepth)>, extension| {
                 side.filter(|(_, node, _)| !node.is_dir())
                     .map(|_| kinds.kind(extension))
             };
 
-            let file_kinds = [file_kind(left), file_kind(right)];
+            let file_kinds = [
+                file_kind(left, extension),
+                file_kind(right, right_extension),
+            ];
             let mut blueprints = [false, false];
             for (i, (side, view)) in [(left, file_system_1), (right, file_system_2)]
                 .into_iter()
@@ -418,11 +432,42 @@ impl FileSystemView {
                 file_kinds,
                 blueprints,
                 folder_likeness,
+                manually_paired_with: manually_paired_with.map(str::to_owned),
             });
         }
 
         Ok(out_rows)
     }
+}
+
+fn file_extension(rel_path: &str) -> &str {
+    Path::new(rel_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+}
+
+fn merge_manual_pairs<'p>(
+    entries_map: &mut EntriesMap<'_>,
+    pairs: &'p [[String; 2]],
+) -> HashMap<&'p str, &'p str> {
+    let is_file = |side: &SideEntry| side.is_some_and(|(_, node, _)| !node.is_dir());
+    let mut paired_with = HashMap::new();
+    for [left, right] in pairs {
+        let left_alone = entries_map
+            .get(left)
+            .is_some_and(|(l, r)| is_file(l) && r.is_none());
+        let right_alone = entries_map
+            .get(right)
+            .is_some_and(|(l, r)| l.is_none() && is_file(r));
+        if !(left_alone && right_alone) {
+            continue;
+        }
+        let (_, right_side) = entries_map.remove(right).expect("checked above");
+        entries_map.get_mut(left).expect("checked above").1 = right_side;
+        paired_with.insert(left.as_str(), right.as_str());
+    }
+    paired_with
 }
 
 /// Per node id of the view's model, true when the filter hides the node: not kept by the filter,
@@ -507,6 +552,7 @@ pub fn single_side_rows(
         filter,
         &KindTable::default(),
         &Tolerance::default(),
+        &[],
         |_, _| (None, None),
         |_, _| None,
     )?;
@@ -550,7 +596,8 @@ pub(super) fn fold_state(
             (Some(view), Some(id)) => test(view, id),
             _ => false,
         };
-        test_side(views[0], row.diff_state.first()) || test_side(views[1], row.diff_state.second())
+        let right = row.diff_state.second().filter(|_| row.manually_paired_with.is_none());
+        test_side(views[0], row.diff_state.first()) || test_side(views[1], right)
     };
     // Flat mode has no hierarchy to fold, so the views' collapse state doesn't apply.
     let hidden = row.rel_path.is_empty()
@@ -779,7 +826,7 @@ impl ContentWidths {
                     };
                     if cached.is_nan() {
                         let name = if layout == RowLayout::RelPaths {
-                            Cow::Borrowed(entry.rel_path.as_str())
+                            Cow::Borrowed(entry.side_rel_path(side))
                         } else {
                             node.display_name()
                         };
@@ -825,9 +872,12 @@ pub fn apply_blueprint_results(
         }
     }
     for row in rows {
-        for &(side, blueprint) in by_rel_path.get(&row.rel_path).into_iter().flatten() {
-            if row.file_kinds[side] == Some(FileKind::UnrealAsset) {
-                row.blueprints[side] = blueprint;
+        for side in 0..2 {
+            let found = by_rel_path.get(row.side_rel_path(side)).into_iter().flatten();
+            for &(found_side, blueprint) in found {
+                if found_side == side && row.file_kinds[side] == Some(FileKind::UnrealAsset) {
+                    row.blueprints[side] = blueprint;
+                }
             }
         }
     }
