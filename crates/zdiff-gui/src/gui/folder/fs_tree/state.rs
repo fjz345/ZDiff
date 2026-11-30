@@ -588,6 +588,7 @@ pub struct CursorRowsCache {
     generation: u64,
     resolved: Option<(u64, TreeCursor)>,
     selected: Option<(u64, TreeCursor, Option<usize>)>,
+    folder_totals: Option<(RowsId, HashMap<usize, FolderTotals>)>,
     #[cfg(test)]
     pub(super) builds: usize,
 }
@@ -690,6 +691,21 @@ impl CursorRowsCache {
     /// Changes whenever the drawn rows are rebuilt.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub fn update_folder_totals(
+        &mut self,
+        views: [Option<&FileSystemView>; 2],
+        rows: &[VisibleRowTwoFolderDiff],
+        rows_id: RowsId,
+    ) {
+        if self.folder_totals.as_ref().is_none_or(|(id, _)| *id != rows_id) {
+            self.folder_totals = Some((rows_id, folder_totals(views, rows)));
+        }
+    }
+
+    pub fn folder_totals(&self) -> Option<&HashMap<usize, FolderTotals>> {
+        self.folder_totals.as_ref().map(|(_, totals)| totals)
     }
 }
 
@@ -985,4 +1001,54 @@ pub(super) fn descendant_likeness<'a>(
         below.entry(parent).or_default().add(sum);
     }
     below
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FolderTotals {
+    pub bytes: [u64; 2],
+    pub files: [u64; 2],
+}
+
+pub fn folder_totals(
+    views: [Option<&FileSystemView>; 2],
+    rows: &[VisibleRowTwoFolderDiff],
+) -> HashMap<usize, FolderTotals> {
+    let folders: HashMap<&str, usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            let ids = [row.diff_state.first(), row.diff_state.second()];
+            row.is_dir || (0..2).any(|side| side_node(views[side], ids[side]).is_some_and(FsNode::is_dir))
+        })
+        .map(|(i, row)| (row.rel_path.as_str(), i))
+        .collect();
+    let mut totals: HashMap<usize, FolderTotals> = folders
+        .values()
+        .map(|&i| (i, FolderTotals::default()))
+        .collect();
+    for row in rows {
+        let ids = [row.diff_state.first(), row.diff_state.second()];
+        let sizes = [0, 1].map(|side| {
+            side_node(views[side], ids[side])
+                .filter(|node| node.is_file())
+                .map(|node| node.size)
+        });
+        if sizes == [None, None] {
+            continue;
+        }
+        let mut path = row.rel_path.as_str();
+        while !path.is_empty() {
+            path = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+            let Some(total) = folders.get(path).and_then(|i| totals.get_mut(i)) else {
+                continue;
+            };
+            for (side, size) in sizes.into_iter().enumerate() {
+                if let Some(size) = size {
+                    total.bytes[side] += size;
+                    total.files[side] += 1;
+                }
+            }
+        }
+    }
+    totals
 }

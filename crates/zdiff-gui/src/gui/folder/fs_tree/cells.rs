@@ -446,6 +446,109 @@ pub(super) struct RowCell<'a> {
     pub(super) diff_tool_config: &'a DiffToolConfig,
     pub(super) find_matcher: Option<&'a Matcher>,
     pub(super) match_path: bool,
+    pub(super) meta: Option<RowMeta>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RowMeta {
+    pub(super) totals: Option<FolderTotals>,
+    pub(super) column: Option<MetaColumn>,
+    pub(super) shown: [usize; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum SideStat {
+    Missing,
+    File(SideMeta),
+    Folder { bytes: u64, files: u64 },
+}
+
+impl SideStat {
+    fn of(node: Option<&FsNode>, totals: Option<FolderTotals>, side: usize) -> Self {
+        match node {
+            None => Self::Missing,
+            Some(node) if node.is_file() => Self::File(SideMeta::of(node)),
+            Some(_) => {
+                let totals = totals.expect("folder_totals covers every row with a folder side");
+                Self::Folder {
+                    bytes: totals.bytes[side],
+                    files: totals.files[side],
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn meta_tooltip_lines(stats: [SideStat; 2], shown: [usize; 2]) -> [String; 2] {
+    let [left, right] = shown.map(|side| stats[side]);
+    [("Left", left, None), ("Right", right, Some(left))].map(|(column, stat, against)| {
+        let text = match (stat, against) {
+            (SideStat::Missing, _) => "missing".to_owned(),
+            (SideStat::File(meta), Some(SideStat::File(left))) => meta_line(meta, Some(left)),
+            (SideStat::File(meta), _) => meta_line(meta, None),
+            (SideStat::Folder { bytes, files }, against) => {
+                let noun = if files == 1 { "file" } else { "files" };
+                let mut text = format!("{files} {noun}, {}", size_text(bytes));
+                if let Some(SideStat::Folder { bytes: left, .. }) = against
+                    && let Some(delta) = size_delta_text(left, bytes)
+                {
+                    text.push_str(&format!(" ({delta})"));
+                }
+                text
+            }
+        };
+        format!("{column}: {text}")
+    })
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MetaColumn {
+    size: f32,
+    date: f32,
+    gap: f32,
+}
+
+impl MetaColumn {
+    pub(super) fn measure(ui: &egui::Ui) -> Self {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let date_sample = date_text(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        let [size, date] = ui.fonts_mut(|fonts| {
+            ["1023.9 MB".to_owned(), date_sample].map(|text| {
+                fonts
+                    .layout_no_wrap(text, font.clone(), egui::Color32::PLACEHOLDER)
+                    .size()
+                    .x
+            })
+        });
+        Self {
+            size,
+            date,
+            gap: 2.0 * ui.spacing().item_spacing.x,
+        }
+    }
+
+    pub(super) fn width(&self) -> f32 {
+        self.gap + self.size + self.gap + self.date
+    }
+
+    fn paint(&self, ui: &egui::Ui, stat: SideStat, dimmed: bool) {
+        let (bytes, date) = match stat {
+            SideStat::Missing => return,
+            SideStat::File(meta) => (meta.size, meta.modified.and_then(date_text)),
+            SideStat::Folder { bytes, .. } => (bytes, None),
+        };
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let opacity = if dimmed { 0.5 } else { 1.0 };
+        let color = ui.visuals().weak_text_color().gamma_multiply(opacity);
+        let date_left = ui.clip_rect().right() - self.date;
+        let y = ui.max_rect().center().y;
+        let painter = ui.painter();
+        let size_right = egui::pos2(date_left - self.gap, y);
+        painter.text(size_right, egui::Align2::RIGHT_CENTER, size_text(bytes), font.clone(), color);
+        if let Some(date) = date {
+            painter.text(egui::pos2(date_left, y), egui::Align2::LEFT_CENTER, date, font, color);
+        }
+    }
 }
 
 pub(super) struct SideCell {
@@ -473,6 +576,7 @@ pub(super) fn render_side_cell(
         diff_tool_config,
         find_matcher,
         match_path,
+        meta,
     } = *row;
     let highlight = find_matcher.map_or_else(Vec::new, |matcher| {
         drawn_ranges(
@@ -495,9 +599,18 @@ pub(super) fn render_side_cell(
         (Some(view), Some(id)) => view.is_collapsed(id),
         _ => false,
     };
+    let nodes = [side_node(views[0], ids[0]), side_node(views[1], ids[1])];
+    let stats = meta.map(|meta| [0, 1].map(|i| SideStat::of(nodes[i], meta.totals, i)));
     // Before the labels, so they are on top and keep their own clicks.
-    let cell_rect = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), ui.max_rect().y_range());
+    let clip = ui.clip_rect();
+    let cell_rect = egui::Rect::from_x_y_ranges(clip.x_range(), ui.max_rect().y_range());
     let cell = ui.interact(cell_rect, ui.id().with("side_cell"), egui::Sense::click());
+    if let (Some(column), Some(stats)) = (meta.and_then(|meta| meta.column), stats)
+        && clip.width() >= 2.0 * column.width()
+    {
+        column.paint(ui, stats[side], dimmed);
+        ui.set_clip_rect(clip.with_max_x(clip.right() - column.width()));
+    }
     let mut select = false;
     let mut toggle = false;
     let label = render_diff_side(
@@ -515,13 +628,28 @@ pub(super) fn render_side_cell(
             },
             row_height,
             flat_rel_path,
-            list_rel_path,
+            list_rel_path: list_rel_path.filter(|_| stats.is_none()),
             highlight: &highlight,
         },
         || select = true,
         || *tool_message = on_row_item_clicked(views[0], views[1], entry, diff_tool_config),
         || toggle = true,
     );
+    let label = match meta.zip(stats) {
+        Some((meta, stats)) => label.map(|label| {
+            label.on_hover_ui(|ui| {
+                ui.strong(if entry.rel_path.is_empty() {
+                    "Root"
+                } else {
+                    &entry.rel_path
+                });
+                for line in meta_tooltip_lines(stats, meta.shown) {
+                    ui.label(line);
+                }
+            })
+        }),
+        None => label,
+    };
 
     if label.is_some() && cell.double_clicked() {
         if !entry.is_dir {
@@ -531,7 +659,6 @@ pub(super) fn render_side_cell(
         }
     }
 
-    let nodes = [side_node(views[0], ids[0]), side_node(views[1], ids[1])];
     let entries = nodes.map(|node| {
         node.map(|n| {
             if n.is_dir() {

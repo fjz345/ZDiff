@@ -105,6 +105,8 @@ pub struct FolderState {
     pub duplicates_filter: DuplicatesFilter,
     #[serde(default)]
     pub likeness_bar: bool,
+    #[serde(default)]
+    pub details: bool,
     #[serde(skip)]
     two_folder_diff_rows_tolerance: Tolerance,
     #[serde(default)]
@@ -1139,6 +1141,7 @@ impl FolderPanes {
             diff_filter: &mut app_ctx.diff_filter,
             duplicates_filter: &mut app_ctx.duplicates_filter,
             likeness_bar: &mut app_ctx.likeness_bar,
+            details: &mut app_ctx.details,
             tolerance: &mut app_ctx.tolerance,
             tree_compare: &app_ctx.tree_compare,
             find: &mut find_view,
@@ -1895,6 +1898,29 @@ mod tests {
         let restored: FolderState = serde_json::from_value(json).unwrap();
 
         assert!(!restored.likeness_bar);
+    }
+
+    #[test]
+    fn the_details_columns_survive_a_restart() {
+        let state = FolderState {
+            details: true,
+            ..Default::default()
+        };
+
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: FolderState = serde_json::from_str(&json).unwrap();
+
+        assert!(restored.details);
+    }
+
+    #[test]
+    fn a_state_saved_before_the_details_columns_existed_loads_them_off() {
+        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+        json.as_object_mut().unwrap().remove("details").unwrap();
+
+        let restored: FolderState = serde_json::from_value(json).unwrap();
+
+        assert!(!restored.details);
     }
 
     #[test]

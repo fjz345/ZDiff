@@ -22,7 +22,9 @@ use crate::folder::{
     tree_compare::TreeCompare,
     tree_cursor::{CursorRequest, TreeCursor},
     tree_likeness::{LikenessCell, PreviewPair, likeness_cell, preview_ui},
+    tree_tolerance::SideMeta,
 };
+use crate::meta_text::{meta_line, size_text};
 
 pub const ROOT: usize = 0;
 
@@ -796,21 +798,6 @@ fn file_sizes(views: [Option<&FileSystemView>; 2], state: &DiffState) -> [u64; 2
     ]
 }
 
-fn size_text(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
 struct Look {
     ctx: egui::Context,
     bg: Color32,
@@ -965,12 +952,13 @@ fn tooltip(
     ui.label(RichText::new(node.state.label()).color(color));
     let row = node.row.map(|row| &rows[row]);
     let ids = row.map(|row| [row.diff_state.first(), row.diff_state.second()]);
+    let nodes = row.map_or([None, None], |row| row_nodes(row, views));
     for (i, side) in [Side::Folder1, Side::Folder2].into_iter().enumerate() {
         let present = node.is_dir || ids.is_some_and(|ids| ids[i].is_some());
-        let size = if present {
-            size_text(node.sizes[i])
-        } else {
-            "missing".to_owned()
+        let size = match nodes[i] {
+            Some(file) if !node.is_dir && file.is_file() => meta_line(SideMeta::of(file), None),
+            _ if present => size_text(node.sizes[i]),
+            _ => "missing".to_owned(),
         };
         ui.label(format!("{side}: {size}"));
     }

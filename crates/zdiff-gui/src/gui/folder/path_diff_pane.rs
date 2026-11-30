@@ -41,6 +41,7 @@ pub struct PathDiffPaneCtx<'a, 'b> {
     pub tree_sort: &'a mut TreeSort,
     pub diff_filter: &'a mut DiffFilter,
     pub likeness_bar: &'a mut bool,
+    pub details: &'a mut bool,
     pub tolerance: &'a mut Tolerance,
     pub tree_compare: &'a TreeCompare,
     pub find: &'a mut TreeFindView<'b>,
@@ -206,6 +207,12 @@ impl PathDiffPane {
                 );
                 toggle_button(
                     ui,
+                    ctx.details,
+                    RichText::new("D").strong(),
+                    "Details: each side's size and modification time; a folder shows the total of the files shown below it",
+                );
+                toggle_button(
+                    ui,
                     &mut ctx.tolerance.enabled,
                     RichText::new("T").strong(),
                     "Tolerance: differing files that pass every enabled criterion count as Similar (≈)",
@@ -281,6 +288,7 @@ impl PathDiffPane {
             TreeMode::TwoFolder(TwoFolderTable {
                 compare: ctx.tree_compare,
                 likeness_bar: *ctx.likeness_bar,
+                details: *ctx.details,
                 tolerance: ctx.tolerance,
                 table: &mut self.table,
                 linked: h_scroll_linked,

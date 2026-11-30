@@ -337,6 +337,11 @@ impl ZApp {
                     file_source_loading: source_loading,
                     file_target_load_error: target_load_error,
                     file_target_loading: target_loading,
+                    file_metas: if folders {
+                        [None, None]
+                    } else {
+                        [file_1.meta(), file_2.meta()]
+                    },
                     active_highlights: &active_highlights,
                     highlight_side,
                     conflict_cursor: &mut conflict_cursor,

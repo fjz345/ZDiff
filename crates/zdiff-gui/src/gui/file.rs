@@ -11,6 +11,7 @@ use zdiff::cached_file::CachedFile;
 use zdiff::lexer::RawToken;
 use zdiff::universal_path::{DepotRev, GitRev, UniversalPath};
 
+use crate::folder::tree_tolerance::SideMeta;
 use crate::p4::{P4Command, P4Runner, print_file};
 use crate::pdb_dump::{self, PdbDumpOptions};
 use crate::viewer::audio::{RepaintContext, repaint_job};
@@ -244,7 +245,7 @@ fn lock_load_cache(cache: &LoadCache) -> std::sync::MutexGuard<'_, LruCache<Load
 fn default_channel() -> (mpsc::Sender<UniversalPath>, mpsc::Receiver<UniversalPath>) {
     mpsc::channel()
 }
-type LoadResult = Result<LoadedFile, String>;
+type LoadResult = Result<(LoadedFile, Option<SystemTime>), String>;
 
 fn default_file_path() -> UniversalPath {
     UniversalPath::new("")
@@ -287,6 +288,8 @@ pub struct FileProcessor {
 
     #[serde(skip)]
     loaded_file: Option<LoadedFile>,
+    #[serde(skip)]
+    loaded_modified: Option<SystemTime>,
 
     #[serde(skip)]
     cached_file_path: Option<UniversalPath>, // only process once the path
@@ -318,6 +321,7 @@ impl Default for FileProcessor {
             channel: default_channel(),
             file_path: default_file_path(),
             loaded_file: None,
+            loaded_modified: None,
             cached_file_path: None,
             root_path: None,
             load_job: None,
@@ -586,9 +590,9 @@ impl FileProcessor {
             if self.load_held {
                 continue;
             }
-            (self.loaded_file, self.load_error) = match loaded {
-                Ok(file) => (Some(file), None),
-                Err(e) => (None, Some(e)),
+            (self.loaded_file, self.loaded_modified, self.load_error) = match loaded {
+                Ok((file, modified)) => (Some(file), modified, None),
+                Err(e) => (None, None, Some(e)),
             };
         }
         if self.load_held {
@@ -614,12 +618,16 @@ impl FileProcessor {
                 .get_or_insert_with(|| repaint_job(&self.repaint));
             load_job.start(move |ctx| {
                 let key = load_key(&path_clone, &pdb_options);
+                let modified = key
+                    .as_ref()
+                    .and_then(|key| key.local_stamp)
+                    .map(|(_, modified)| modified);
                 let hit = key
                     .as_ref()
                     .and_then(|key| lock_load_cache(&cache).get(key).cloned());
                 if let Some(hit) = hit {
                     log::debug!("Loaded {path_clone} from the load cache");
-                    ctx.send(Ok(hit));
+                    ctx.send(Ok((hit, modified)));
                     return;
                 }
                 let loaded = match &path_clone {
@@ -646,11 +654,18 @@ impl FileProcessor {
                     lock_load_cache(&cache).insert(key, file.clone(), file.approx_bytes());
                 }
 
-                ctx.send(loaded);
+                ctx.send(loaded.map(|file| (file, modified)));
             });
         }
 
         self.loaded_file.clone()
+    }
+
+    pub fn meta(&mut self) -> Option<SideMeta> {
+        self.get_loaded_file().map(|file| SideMeta {
+            size: file.bytes().len() as u64,
+            modified: self.loaded_modified,
+        })
     }
 
     pub fn get_cached_file_hash(&mut self) -> Option<zcommon::hash::Blake3Hash> {
@@ -1238,6 +1253,33 @@ mod tests {
         assert!(file.get_loaded_file().is_none());
         file.hold_load(false);
         assert_eq!(loaded(&mut file).bytes(), b"fn a() {}\n");
+    }
+
+    #[test]
+    fn a_loaded_local_file_reports_its_size_and_modified_time_also_when_reopened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rs");
+        let other = dir.path().join("b.rs");
+        std::fs::write(&path, "fn a() {}\n").unwrap();
+        std::fs::write(&other, "").unwrap();
+        let on_disk = std::fs::metadata(&path).unwrap();
+        let expected = SideMeta {
+            size: on_disk.len(),
+            modified: Some(on_disk.modified().unwrap()),
+        };
+        let mut file = FileProcessor::new();
+        file.set_path(UniversalPath::from(path.clone()));
+        loaded(&mut file);
+        assert_eq!(file.meta(), Some(expected));
+
+        file.set_path(UniversalPath::from(other));
+        loaded(&mut file);
+        file.set_path(UniversalPath::from(path));
+        loaded(&mut file);
+        assert_eq!(file.meta(), Some(expected));
+
+        file.hold_load(true);
+        assert_eq!(file.meta(), None);
     }
 
     #[test]

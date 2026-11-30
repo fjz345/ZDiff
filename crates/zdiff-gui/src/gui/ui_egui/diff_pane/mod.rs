@@ -56,8 +56,9 @@ use crate::{
     },
     diff_phases::{Marks, diff_marks_checkboxes, in_scopes},
     file::FileProcessor,
-    folder::view::FolderView,
+    folder::{tree_tolerance::SideMeta, view::FolderView},
     keybindings::FileAction,
+    meta_text::pair_meta_lines,
     pdb_dump::PdbDumpOptions,
     revert::{self, RevertRequest, RevertTarget},
     ui_egui::{
@@ -140,6 +141,7 @@ pub struct FileDiffPaneCtx<'a> {
     pub file_target_load_error: Option<String>,
     pub file_source_loading: bool,
     pub file_target_loading: bool,
+    pub file_metas: [Option<SideMeta>; 2],
     pub diff_loading: bool,
     pub launch_error: Option<&'a str>,
 
