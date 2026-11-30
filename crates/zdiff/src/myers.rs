@@ -680,8 +680,7 @@ where
     Some(hunks)
 }
 
-/// Slides each pure insert or delete run of lines across identical lines, at the same cost, to
-/// an adjacent edit of the other kind, so the two form one hunk. Runs with none stay put.
+/// Slides pure line insert or delete runs across identical lines onto an adjacent opposite edit.
 fn join_runs_to_opposite_edits(steps: &mut [Step], source_ids: &[u32], target_ids: &[u32]) {
     let (mut x, mut y) = (0, 0);
     let mut i = 0;
