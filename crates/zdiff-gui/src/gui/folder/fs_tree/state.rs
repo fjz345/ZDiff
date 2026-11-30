@@ -1063,42 +1063,52 @@ pub fn folder_totals(
     views: [Option<&FileSystemView>; 2],
     rows: &[VisibleRowTwoFolderDiff],
 ) -> HashMap<usize, FolderTotals> {
-    let folders: HashMap<&str, usize> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| {
-            let ids = [row.diff_state.first(), row.diff_state.second()];
-            row.is_dir || (0..2).any(|side| side_node(views[side], ids[side]).is_some_and(FsNode::is_dir))
-        })
-        .map(|(i, row)| (row.rel_path.as_str(), i))
-        .collect();
-    let mut totals: HashMap<usize, FolderTotals> = folders
-        .values()
-        .map(|&i| (i, FolderTotals::default()))
-        .collect();
-    for row in rows {
+    let node_count =
+        |side: usize| views[side].map_or(0, |view| view.file_system.total_files_and_folders());
+    let mut slot_of_folder: [Vec<Option<usize>>; 2] =
+        [0, 1].map(|side| vec![None; node_count(side)]);
+    let mut own_files: [Vec<(u64, u64)>; 2] = [0, 1].map(|side| vec![(0, 0); node_count(side)]);
+    let mut folders_with_files: [Vec<FsNodeId>; 2] = Default::default();
+    let mut folder_rows = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
         let ids = [row.diff_state.first(), row.diff_state.second()];
-        let sizes = [0, 1].map(|side| {
-            side_node(views[side], ids[side])
-                .filter(|node| node.is_file())
-                .map(|node| node.size)
-        });
-        if sizes == [None, None] {
-            continue;
-        }
-        let mut path = row.rel_path.as_str();
-        while !path.is_empty() {
-            path = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-            let Some(total) = folders.get(path).and_then(|i| totals.get_mut(i)) else {
+        let mut is_folder = row.is_dir;
+        for side in 0..2 {
+            let (Some(id), Some(node)) = (ids[side], side_node(views[side], ids[side])) else {
                 continue;
             };
-            for (side, size) in sizes.into_iter().enumerate() {
-                if let Some(size) = size {
-                    total.bytes[side] += size;
-                    total.files[side] += 1;
+            if node.is_dir() {
+                slot_of_folder[side][id] = Some(folder_rows.len());
+                is_folder = true;
+            } else if let Some(parent) = node.parent {
+                let (bytes, files) = &mut own_files[side][parent];
+                if *files == 0 {
+                    folders_with_files[side].push(parent);
                 }
+                *bytes += node.size;
+                *files += 1;
+            }
+        }
+        if is_folder {
+            folder_rows.push(i);
+        }
+    }
+    let mut totals = vec![FolderTotals::default(); folder_rows.len()];
+    for side in 0..2 {
+        let Some(view) = views[side] else {
+            continue;
+        };
+        for &folder in &folders_with_files[side] {
+            let (bytes, files) = own_files[side][folder];
+            let mut ancestor = Some(folder);
+            while let Some(id) = ancestor {
+                if let Some(slot) = slot_of_folder[side][id] {
+                    totals[slot].bytes[side] += bytes;
+                    totals[slot].files[side] += files;
+                }
+                ancestor = view.file_system.get_parent_id(id);
             }
         }
     }
-    totals
+    folder_rows.into_iter().zip(totals).collect()
 }
