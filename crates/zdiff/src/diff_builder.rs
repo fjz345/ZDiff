@@ -1198,6 +1198,49 @@ mod tests {
                 }
             }
         }
+
+        #[test]
+        fn a_changed_line_stays_beside_its_counterpart_next_to_fully_ignored_lines() {
+            let pairs = [
+                ("    // a\nfn f() {}\n", "    // b\n\n"),
+                ("fn f() {}\n    // a\n", "\n    // b\n"),
+                (
+                    "x();\n    // a\n    // b\n    // c\nfn f() {}\ny();\n",
+                    "x();\n    // d\n    // e\n    // f\n\ny();\n",
+                ),
+            ];
+            let line_num = |content: &LineContent| match content {
+                LineContent::Code { line_num, .. } => *line_num,
+                _ => -1,
+            };
+            for (s1, s2) in pairs {
+                for algorithm in ALGORITHMS {
+                    for ghost_rows in [false, true] {
+                        let options = DiffBuilderOptions {
+                            ignore: IgnoreOptions {
+                                whitespace: true,
+                                patterns: IgnorePatterns::new("//.*"),
+                                ..Default::default()
+                            },
+                            ghost_rows,
+                            ..Default::default()
+                        };
+                        let h = harness_with(algorithm, s1, s2, options);
+                        let rows: Vec<(i32, i32)> = h
+                            .rows()
+                            .iter()
+                            .map(|row| (line_num(&row.left), line_num(&row.right)))
+                            .collect();
+                        let expected: Vec<(i32, i32)> =
+                            (1..=s1.lines().count() as i32).map(|n| (n, n)).collect();
+                        assert_eq!(
+                            rows, expected,
+                            "{s1:?} vs {s2:?}, {algorithm:?}, ghosts {ghost_rows}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
