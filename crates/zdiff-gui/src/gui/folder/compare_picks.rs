@@ -161,10 +161,11 @@ impl ComparePicks {
                 let Some(clicked) = clicked else {
                     return false;
                 };
-                match self.shown_pick(side_index(clicked.side), row_files) {
+                match self.shown_role(side_index(clicked.side), row_files) {
                     Some((PickRole::Target, _)) => false,
-                    Some((_, outline)) => {
-                        self.outlines.retain(|pick| *pick != outline);
+                    Some((_, outline_side)) => {
+                        let outline = file_on(row_files, outline_side);
+                        self.outlines.retain(|pick| Some(pick) != outline.as_ref());
                         false
                     }
                     None if self.selected.as_ref() == Some(&clicked) => false,
@@ -185,12 +186,13 @@ impl ComparePicks {
         self.outlines.len() != before
     }
 
-    fn role_of(&self, pick: &Pick) -> Option<PickRole> {
-        if self.source() == Some(pick) {
+    fn role_of(&self, side: usize, rel_path: &str) -> Option<PickRole> {
+        let is = |pick: &Pick| pick.side == SIDES[side] && pick.rel_path == rel_path;
+        if self.source().is_some_and(is) {
             Some(PickRole::Source)
-        } else if self.base() == Some(pick) {
+        } else if self.base().is_some_and(is) {
             Some(PickRole::Base)
-        } else if self.target() == Some(pick) {
+        } else if self.target().is_some_and(is) {
             Some(PickRole::Target)
         } else {
             None
@@ -198,16 +200,18 @@ impl ComparePicks {
     }
 
     // A role spreads to the other side of its row when that side has no role of its own.
-    fn shown_pick(&self, side: usize, row_files: [Option<&str>; 2]) -> Option<(PickRole, Pick)> {
+    fn shown_role(&self, side: usize, row_files: [Option<&str>; 2]) -> Option<(PickRole, usize)> {
+        if self.is_empty() {
+            return None;
+        }
         row_files[side]?;
-        [side, 1 - side].into_iter().find_map(|side| {
-            let pick = file_on(row_files, side)?;
-            Some((self.role_of(&pick)?, pick))
-        })
+        [side, 1 - side]
+            .into_iter()
+            .find_map(|side| Some((self.role_of(side, row_files[side]?)?, side)))
     }
 
     pub fn cell_role(&self, side: usize, row_files: [Option<&str>; 2]) -> Option<PickRole> {
-        self.shown_pick(side, row_files).map(|(role, _)| role)
+        self.shown_role(side, row_files).map(|(role, _)| role)
     }
 
     pub fn is_outlined(&self, side: usize, row_files: [Option<&str>; 2]) -> bool {
@@ -230,15 +234,21 @@ impl ComparePicks {
     }
 
     pub fn open(&self) -> Option<PickOpen> {
-        self.open_with(self.selected.clone()?)
+        self.open_with(self.target()?.clone())
     }
 
     pub fn open_in(&self, row_files: [Option<&str>; 2]) -> Option<PickOpen> {
+        if self.is_empty() {
+            return None;
+        }
         self.open_with(self.selected_in(row_files)?)
     }
 
     pub fn open_row(&self, row_files: [Option<&str>; 2]) -> Option<PickOpen> {
-        self.open().filter(|_| self.row_is_picked(row_files))
+        if !self.row_is_picked(row_files) {
+            return None;
+        }
+        self.open()
     }
 
     pub fn apply(&mut self, edit: PickEdit) -> Option<PickOpen> {
@@ -305,9 +315,9 @@ pub fn pick_menu(picks: &ComparePicks, side: usize, row_files: [Option<&str>; 2]
         open,
         diff_left_with_right: target_row && !outline_in_row && row_files.iter().all(Option::is_some),
         unpick: picks
-            .shown_pick(side, row_files)
+            .shown_role(side, row_files)
             .filter(|(role, _)| *role != PickRole::Target)
-            .map(|(_, pick)| pick),
+            .and_then(|(_, outline_side)| file_on(row_files, outline_side)),
         clear: !picks.is_empty(),
     }
 }
@@ -333,11 +343,7 @@ pub fn show_pick_open_items(
     if let Some(key) = diff_key {
         button = button.shortcut_text(key);
     }
-    if ui
-        .add(button)
-        .on_hover_text("The Source (left) against the Target (right)")
-        .clicked()
-    {
+    if ui.add(button).clicked() {
         item = Some(PickOpenItem::Picks);
     }
     if menu.diff_left_with_right && ui.button("Diff Left With Right").clicked() {

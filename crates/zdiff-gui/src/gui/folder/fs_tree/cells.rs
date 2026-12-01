@@ -967,8 +967,6 @@ pub(crate) fn row_context_menu(
     let ids = [entry.diff_state.first(), entry.diff_state.second()];
     let nodes = [side_node(views[0], ids[0]), side_node(views[1], ids[1])];
     let menu_side = [Side::Folder1, Side::Folder2][side];
-    let picks_menu = picks.map(|picks| pick_menu(picks, side, row_files(views, entry)));
-    let picks_open = picks_menu.as_ref().is_some_and(|menu| menu.open.is_some());
     let entries = nodes.map(|node| {
         node.map(|n| {
             if n.is_dir() {
@@ -982,10 +980,12 @@ pub(crate) fn row_context_menu(
     let open_file_blocked =
         views[side].and_then(|view| open_file.blocked(view.file_system.content()));
     if let Some(mut menu) = row_menu(entries, menu_side, open_file_blocked) {
-        if picks_open {
-            menu.open_diff = Item::Hidden;
-        }
         response.context_menu(|ui| {
+            let picks_menu = picks.map(|picks| pick_menu(picks, side, row_files(views, entry)));
+            let picks_open = picks_menu.as_ref().is_some_and(|menu| menu.open.is_some());
+            if picks_open {
+                menu.open_diff = Item::Hidden;
+            }
             let paths = [0, 1].map(|i| {
                 let (view, id) = (views[i]?, ids[i]?);
                 Some(view.file_system.path(id))
