@@ -195,7 +195,7 @@ impl Action for FileAction {
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::DiffLocalFile => "Diff Left Against Local File",
-            Self::DiffShelfBase => "Diff Shelved File Against Its Base Revision",
+            Self::DiffShelfBase => "Diff Shelved File Against Base",
             Self::SwitchHeaderSource => "Switch Header/Source",
             Self::SwapSides => "Swap Sides",
             Self::IgnoreWhitespace => "Ignore Whitespace",

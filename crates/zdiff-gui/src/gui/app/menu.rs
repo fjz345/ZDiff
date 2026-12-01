@@ -131,7 +131,7 @@ impl ZApp {
                         ui.add_enabled_ui(!folders, |ui| {
                             if menu_item(
                                 ui,
-                                "Diff Shelved File Against Its Base Revision",
+                                "Diff Shelved File Against Base",
                                 keymap,
                                 FileAction::DiffShelfBase,
                             )
