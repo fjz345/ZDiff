@@ -1253,13 +1253,13 @@ impl DuplicateFilesPane {
                 toggle_button(
                     ui,
                     &mut filter.duplicates_only,
-                    egui::RichText::new("D").strong(),
+                    egui::RichText::new("🗐").strong(),
                     "Duplicates only: hide files without a duplicate and folders without one below",
                 );
                 toggle_button(
                     ui,
                     &mut filter.hash_column,
-                    egui::RichText::new("H").strong(),
+                    egui::RichText::new("#").strong(),
                     "Hash column: show the hash of each hashed file",
                 );
             });

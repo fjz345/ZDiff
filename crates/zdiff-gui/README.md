@@ -110,7 +110,7 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - Scroll (or Ctrl+scroll, pinch) zooms about the pointer, so boxes merged into `+N` and closed folders open up into named boxes; drag pans a zoomed map; middle-click, the Fit button, Backspace or the mouse back button show the whole folder again, and every folder change starts fitted
 * Duplicates view (Ctrl+Shift+D toggles it with the folder diff): finds duplicate files in the left folder
     - Size collisions hashed in the background, with progress and Cancel
-    - Duplicate groups shown inline in the tree; Flat (☰), Show parent folders (🗀), Duplicates only (D) and Hash column (H) toggles, Flat greyed while only the files with a duplicate are listed
+    - Duplicate groups shown inline in the tree; Flat (☰), Show parent folders (🗀), Duplicates only (🗐) and Hash column (#) toggles, Flat greyed while only the files with a duplicate are listed
     - Keep this, next/previous group, then Resolve recycles the non-keepers
 * External diff tools (Options > External Diff Tools, on a folder pair)
     - Tools window with presets (zdiff-gui, TortoiseMerge, WinMerge, Beyond Compare, p4merge, VS Code, ...; on Linux and macOS Meld, KDiff3, VS Code, Beyond Compare, p4merge, and FileMerge on macOS), argument templates, rules and a Test button
