@@ -23,6 +23,7 @@ use zcommon_ui::{
     find_popup::{FindPopupEvent, find_popup},
     frame_stats,
     keymap::Keymap,
+    table::Split,
 };
 use zdiff_folder::{
     external_diff_tool::DiffToolConfig, filter::PathFilter, fs::FileSystemModel, scan::ScanOutput,
@@ -37,6 +38,7 @@ use crate::folder::{
     folder_keymap::{self, FolderAction},
     fs_tree::{
         FileSystemView, RowsId, VisibleRowTwoFolderDiff, apply_blueprint_results, picked_file,
+        two_folder_center_width,
     },
     open_file::{self, OpenFileSettings},
     panes::{PathDiffView, TreeBehavior, ViewChoice},
@@ -951,10 +953,20 @@ impl FolderView {
         panes.toolbar_ui(ui, state, swapped);
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, swapped: bool, h_scroll_linked: bool) -> FolderOutcome {
+    pub fn center_width(&self, ui: &egui::Ui) -> f32 {
+        two_folder_center_width(ui, self.state.likeness_bar)
+    }
+
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        swapped: bool,
+        h_scroll_linked: bool,
+        split: &mut Split,
+    ) -> FolderOutcome {
         let frame_start = Instant::now();
         let Self { state, panes } = self;
-        panes.ui(ui, state, swapped, h_scroll_linked);
+        panes.ui(ui, state, swapped, h_scroll_linked, split);
         let open_pair = state.take_open_pair();
         // The panes drew the old rows under the new flags; the next pass rebuilds
         // them before drawing, and only that pass is painted.
@@ -1270,6 +1282,7 @@ impl FolderPanes {
         app_ctx: &mut FolderState,
         swapped: bool,
         h_scroll_linked: bool,
+        split: &mut Split,
     ) {
         let ctx = &ui.ctx().clone();
         let view = self.view;
@@ -1304,6 +1317,7 @@ impl FolderPanes {
                         &mut behavior.create_path_diff_ctx(),
                         swapped,
                         h_scroll_linked,
+                        split,
                     ),
                 });
             });
@@ -1421,6 +1435,7 @@ mod tests {
     use tempfile::{TempDir, tempdir};
     use zcommon::hash::HashService;
     use zcommon_ui::keymap::{Action, Keymap, Shortcut};
+    use zcommon_ui::table::Split;
     use zdiff_folder::likeness::{Likeness, Measure};
     use zdiff_folder::{
         comparison::{PairCompare, PairState},
@@ -3670,6 +3685,7 @@ mod tests {
             panes: FolderPanes::default(),
         };
         let ctx = egui::Context::default();
+        let mut split = Split::default();
         let mut frame = || {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
@@ -3677,7 +3693,8 @@ mod tests {
             };
             ctx.run(input, |ctx| {
                 view.poll(ctx, false, false);
-                egui::CentralPanel::default().show(ctx, |ui| view.ui(ui, false, true));
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| view.ui(ui, false, true, &mut split));
             })
         };
         for _ in 0..5 {

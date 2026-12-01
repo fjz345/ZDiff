@@ -328,12 +328,23 @@ fn painted_texts_at(
     width: f32,
     events: Vec<egui::Event>,
 ) -> Vec<(String, egui::Pos2)> {
-    fn shape_texts(shape: &egui::Shape, texts: &mut Vec<(String, egui::Pos2)>) {
+    painted_text_rects_at(ctx, app, width, events)
+        .into_iter()
+        .map(|(text, rect)| (text, rect.center()))
+        .collect()
+}
+
+fn painted_text_rects_at(
+    ctx: &egui::Context,
+    app: &mut ZApp,
+    width: f32,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Rect)> {
+    fn shape_texts(shape: &egui::Shape, texts: &mut Vec<(String, egui::Rect)>) {
         match shape {
-            egui::Shape::Text(text) => texts.push((
-                text.galley.text().to_owned(),
-                text.visual_bounding_rect().center(),
-            )),
+            egui::Shape::Text(text) => {
+                texts.push((text.galley.text().to_owned(), text.visual_bounding_rect()))
+            }
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| shape_texts(s, texts)),
             _ => {}
         }
@@ -837,6 +848,77 @@ fn a_folder_pair_paints_one_menu_bar() {
     for menu in ["File", "Options"] {
         assert_eq!(texts.iter().filter(|text| *text == menu).count(), 1);
     }
+}
+
+fn path_bars_minus_rows(
+    ctx: &egui::Context,
+    app: &mut ZApp,
+    events: Vec<egui::Event>,
+) -> ([f32; 2], f32) {
+    let painted = painted_text_rects_at(ctx, app, SCREEN.x, events);
+    let side_lefts = |text: &str| -> [f32; 2] {
+        let mut lefts: Vec<f32> = painted
+            .iter()
+            .filter(|(painted, _)| painted == text)
+            .map(|(_, rect)| rect.left())
+            .collect();
+        lefts.sort_by(f32::total_cmp);
+        <[f32; 2]>::try_from(lefts)
+            .unwrap_or_else(|lefts| panic!("{text:?} is painted at {lefts:?}, not once per side"))
+    };
+    let rows = side_lefts("a.txt");
+    let bars = side_lefts("Source control");
+    ([bars[0] - rows[0], bars[1] - rows[1]], rows[1])
+}
+
+#[test]
+fn the_folder_path_bars_follow_the_tree_columns_through_split_drags_and_reset() {
+    let dirs = a_txt_pair_dirs();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let aligned_frame = |app: &mut ZApp, events: Vec<egui::Event>| {
+        let (offsets, right_row) = path_bars_minus_rows(&ctx, app, events);
+        assert!(
+            (offsets[0] - offsets[1]).abs() < 0.5,
+            "path bar minus row x, left and right: {offsets:?}"
+        );
+        right_row
+    };
+    let button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let drag = |app: &mut ZApp, from: egui::Pos2, dx: f32| {
+        aligned_frame(app, vec![egui::Event::PointerMoved(from)]);
+        aligned_frame(app, vec![button(from, true)]);
+        for step in 1..=4 {
+            let to = from + egui::vec2(dx * step as f32 / 4.0, 0.0);
+            aligned_frame(app, vec![egui::Event::PointerMoved(to)]);
+        }
+        aligned_frame(app, vec![button(from + egui::vec2(dx, 0.0), false)])
+    };
+    let rest = aligned_frame(&mut app, Vec::new());
+
+    let center = painted_at(&ctx, &mut app, "≠").x;
+    let after_tree_drag = drag(&mut app, egui::pos2(center, SCREEN.y / 2.0), 80.0);
+    assert!(after_tree_drag > rest + 40.0);
+
+    let center = painted_at(&ctx, &mut app, "≠").x;
+    let path_bar_y = painted_at(&ctx, &mut app, "Source control").y;
+    let after_header_drag = drag(&mut app, egui::pos2(center, path_bar_y), -160.0);
+    assert!(after_header_drag < after_tree_drag - 80.0);
+
+    let center = painted_at(&ctx, &mut app, "≠").x;
+    click_at(
+        &ctx,
+        &mut app,
+        egui::pos2(center, SCREEN.y / 2.0),
+        egui::PointerButton::Primary,
+        2,
+    );
+    let reset = aligned_frame(&mut app, Vec::new());
+    assert!((reset - rest).abs() < 0.5);
 }
 
 fn click_text(ctx: &egui::Context, app: &mut ZApp, text: &str) {

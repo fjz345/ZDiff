@@ -472,13 +472,17 @@ impl FileDiffPane {
                                     },
                                 )
                             };
+                            let center_width = match ctx.folder.as_deref() {
+                                Some(folder) => folder.center_width(ui),
+                                None => center.width(),
+                            };
                             let side_widths = split.widths(shared_width(
                                 area.width(),
-                                center.width(),
+                                center_width,
                                 ui.spacing().item_spacing.x,
                             ));
                             let mut table = SplitTable::new("file_diff_table", &mut *split)
-                                .center_width(center.width());
+                                .center_width(center_width);
                             // Images are drawn below the header (the path editors), in the
                             // table's columns, outside its scroll area so the wheel zooms.
                             let mut image_left_width = None;
@@ -1345,13 +1349,18 @@ impl FileDiffPane {
                                 audio_meta::show(ui, processor);
                             }
                             if let Some(folder) = ctx.folder.as_deref_mut() {
+                                let header_split = *split;
                                 ui.scope(|ui| {
                                     // The pane's monospace and zero row spacing are for text rows.
                                     ui.reset_style();
                                     *ctx.open_pair_request = folder
-                                        .ui(ui, ctx.sides_swapped, *ctx.h_scroll_linked)
+                                        .ui(ui, ctx.sides_swapped, *ctx.h_scroll_linked, split)
                                         .open_pair;
                                 });
+                                // The path bars were drawn before the tree's strip moved the split.
+                                if *split != header_split {
+                                    ui.ctx().request_discard("folder split moved");
+                                }
                             }
                             if let Some(sides) = side_viewers.as_mut() {
                                 let text = sides.text;
