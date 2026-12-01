@@ -156,11 +156,18 @@ fn entries_table(
             for (column, _) in &shown {
                 header.col(|ui| column.cell(ui, egui::RichText::new(column.header()).strong()));
             }
-            header.response().context_menu(|ui| {
+            let response = header.response();
+            let menu = response.context_menu(|ui| {
                 for column in BrowserColumn::ALL {
                     ui.checkbox(columns.shown(column), column.header());
                 }
             });
+            // The menu closes on Esc without consuming it; the pane would close the browser too.
+            if menu.is_some() {
+                response
+                    .ctx
+                    .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            }
         })
         .body(|body| {
             body.rows(row_height, parent_rows + entries.len(), |mut row| {
@@ -522,12 +529,13 @@ mod tests {
         let file = entries.iter().find(|entry| entry.name == "c.rs").unwrap();
         assert_eq!(file.size, Some(4));
         assert_eq!(file.modified, Some(modified));
-        assert!(file.created.is_some());
+        let created = |name: &str| fs::metadata(dir.path().join(name)).unwrap().created().ok();
+        assert_eq!(file.created, created("c.rs"));
 
         let folder = entries.iter().find(|entry| entry.name == "alpha").unwrap();
         assert_eq!(folder.size, None);
         assert!(folder.modified.is_some());
-        assert!(folder.created.is_some());
+        assert_eq!(folder.created, created("alpha"));
     }
 
     #[test]
