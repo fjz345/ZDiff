@@ -122,8 +122,16 @@ pub fn spawn_new_window(pair: &[UniversalPath; 2]) -> Result<(), String> {
 pub fn options_ui(ui: &mut egui::Ui, settings: &mut OpenFileSettings) {
     ui.menu_button("Open Files With", |ui| {
         let opener = &mut settings.opener;
-        ui.radio_value(opener, FileOpener::ZDiff, "ZDiff")
-            .on_hover_text("The file alone on its side, the other side empty");
+        ui.horizontal(|ui| {
+            ui.radio_value(opener, FileOpener::ZDiff, "ZDiff")
+                .on_hover_text("The file alone on its side, the other side empty");
+            ui.checkbox(&mut settings.new_window, "New Window")
+                .on_hover_text(
+                    "Open Diffs in a New Window: diffs (whichever app opens files) and files that \
+                     open in ZDiff open in a new ZDiff window, which never saves its state; this \
+                     window stays on the folders",
+                );
+        });
         ui.radio_value(opener, FileOpener::DefaultApp, "Default App")
             .on_hover_text("The app the system opens this kind of file with");
         ui.radio_value(opener, FileOpener::Command, "Custom Command");
@@ -138,11 +146,6 @@ pub fn options_ui(ui: &mut egui::Ui, settings: &mut OpenFileSettings) {
         .on_hover_text(
             "Double-clicking a file's name opens that file; off opens the diff. A double-click \
              in the center column always opens the diff",
-        );
-    ui.checkbox(&mut settings.new_window, "Open Diffs in a New Window")
-        .on_hover_text(
-            "Diffs and files that open in ZDiff open in a new ZDiff window, which never saves \
-             its state; this window stays on the folders",
         );
 }
 
