@@ -624,7 +624,7 @@ impl TreeMap {
             ui.weak(format!("{} files, {left} | {right}", shown.files))
                 .on_hover_text(
                     "Each box is a file sized by its larger side, colored by its diff state, \
-                     or by its likeness while the L toggle is on. \
+                     or by its likeness while the % (likeness) toggle is on. \
                      Shows what the tree shows: filters and find apply. \
                      Hover a differing file to see where it differs.\n\
                      Click selects, double-click opens the diff, a folder click zooms in, \

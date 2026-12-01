@@ -208,7 +208,7 @@ impl PathDiffPane {
                 toggle_button(
                     ui,
                     ctx.likeness_bar,
-                    RichText::new("L").strong(),
+                    RichText::new("%").strong(),
                     "Likeness: how alike the two files of each pair are, measured in the background",
                 );
                 toggle_button(
