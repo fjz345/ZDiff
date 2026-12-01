@@ -126,6 +126,17 @@ pub(super) fn header_source_button(
         .clicked()
 }
 
+pub(super) fn open_on_empty_side_button(
+    ui: &mut egui::Ui,
+    empty_is_right: bool,
+    other: &UniversalPath,
+) -> bool {
+    let arrow = if empty_is_right { "→" } else { "←" };
+    ui.button(egui::RichText::new(arrow).monospace().strong())
+        .on_hover_text(format!("Open {other} on the empty side"))
+        .clicked()
+}
+
 const SPACE_GLYPH_SIZE: Vec2 = egui::vec2(10.0, 4.0);
 
 // U+2423 (open box) is in none of egui's default fonts, so it is painted.

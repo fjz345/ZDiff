@@ -809,6 +809,41 @@ fn a_folder_set_on_a_side_becomes_that_root() {
 }
 
 #[test]
+fn the_arrow_between_the_path_bars_opens_the_other_sides_folder_on_the_empty_side() {
+    let dirs = folder_dirs();
+    let folder = UniversalPath::from(dirs[0].path());
+    for (empty, swapped, arrow, other_arrow) in [
+        (1, false, "→", "←"),
+        (0, false, "←", "→"),
+        (1, true, "←", "→"),
+        (0, true, "→", "←"),
+    ] {
+        let mut app = ZApp::new();
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        state.sides_swapped = swapped;
+        let set = if empty == 0 { &mut state.file_2 } else { &mut state.file_1 };
+        set.restore_path(folder.clone(), None);
+        let ctx = egui::Context::default();
+        frames_until(&ctx, &mut app, "showed the one-sided folder", |_, texts| {
+            texts.iter().any(|text| text.contains(FOLDER_NAMES[0]))
+        });
+
+        let texts = frame_texts(&ctx, &mut app, Vec::new());
+        let case = format!("empty side {empty}, swapped {swapped}: {texts:?}");
+        assert!(texts.iter().any(|text| text == arrow), "{case}");
+        assert!(!texts.iter().any(|text| text == other_arrow), "{case}");
+        click_text(&ctx, &mut app, arrow);
+
+        frames_until(&ctx, &mut app, "opened the folder on both sides", |app, _| {
+            sides(app) == [folder.clone(), folder.clone()]
+        });
+        assert_eq!(viewers(&mut app), Some(Viewers::Folders));
+        let texts = frame_texts(&ctx, &mut app, Vec::new());
+        assert!(!texts.iter().any(|text| text == "→" || text == "←"), "{texts:?}");
+    }
+}
+
+#[test]
 fn a_pick_arriving_between_frames_moves_the_next_picks_start_folder() {
     let dir = tempdir().unwrap();
     let pair = write_pair(dir.path(), "txt", b"left\n", b"right\n");

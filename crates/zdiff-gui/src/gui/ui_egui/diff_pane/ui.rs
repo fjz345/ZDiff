@@ -434,6 +434,7 @@ impl FileDiffPane {
         let mut header_rects = [egui::Rect::NOTHING; 2];
         let mut browse: [Option<String>; 2] = [None, None];
         let mut back = [false; 2];
+        let mut open_on_empty_side: [Option<UniversalPath>; 2] = [None, None];
         let browser_open = self.browsers.each_ref().map(Option::is_some);
         let content_rect = ui.vertical(|ui| {
             ui.set_min_width(available_width);
@@ -633,6 +634,16 @@ impl FileDiffPane {
                                     },
                                 }
                             };
+                            // The left column's header is drawn first and set the row.
+                            let path_row_slot = |ui: &egui::Ui| {
+                                let row = egui::Rect::from_x_y_ranges(
+                                    ui.max_rect().x_range(),
+                                    path_row.get(),
+                                );
+                                egui::UiBuilder::new()
+                                    .max_rect(row)
+                                    .layout(egui::Layout::top_down(egui::Align::Center))
+                            };
                             let mut header = |column: SplitColumn, ui: &mut egui::Ui| {
                                 // Clipped cells truncate text; the path bars lay out as before.
                                 ui.style_mut().wrap_mode = None;
@@ -666,14 +677,7 @@ impl FileDiffPane {
                                             .rect;
                                     }
                                     SplitColumn::Center if switch_in_header => {
-                                        // The left column's header is drawn first and set the row.
-                                        let row = egui::Rect::from_x_y_ranges(
-                                            ui.max_rect().x_range(),
-                                            path_row.get(),
-                                        );
-                                        let slot = egui::UiBuilder::new()
-                                            .max_rect(row)
-                                            .layout(egui::Layout::top_down(egui::Align::Center));
+                                        let slot = path_row_slot(ui);
                                         if ui
                                             .scope_builder(slot, |ui| {
                                                 header_source_button(
@@ -686,6 +690,34 @@ impl FileDiffPane {
                                             .inner
                                         {
                                             *ctx.header_source_request = true;
+                                        }
+                                    }
+                                    SplitColumn::Center if folder_pair => {
+                                        let paths = [&ctx.file_source_path, &ctx.file_target_path];
+                                        let empty = match paths.map(UniversalPath::is_empty) {
+                                            [true, false] => Some(0),
+                                            [false, true] => Some(1),
+                                            _ => None,
+                                        };
+                                        if let Some(empty) = empty {
+                                            let roots = [
+                                                ctx.file_source_root.as_ref(),
+                                                ctx.file_target_root.as_ref(),
+                                            ];
+                                            let other = paths[1 - empty];
+                                            let slot = path_row_slot(ui);
+                                            if ui
+                                                .scope_builder(slot, |ui| {
+                                                    open_on_empty_side_button(ui, shown[1] == empty, other)
+                                                })
+                                                .inner
+                                            {
+                                                open_on_empty_side[empty] = file_path_request(
+                                                    &other.to_string(),
+                                                    paths[empty],
+                                                    roots[empty],
+                                                );
+                                            }
                                         }
                                     }
                                     SplitColumn::Center => {}
@@ -1469,6 +1501,11 @@ impl FileDiffPane {
         .response
         .rect;
 
+        // Not set in the center header cell: the path bar drawn after it would overwrite it.
+        let requests = [&mut *ctx.load_file_1_request, &mut *ctx.load_file_2_request];
+        for (request, open) in requests.into_iter().zip(open_on_empty_side) {
+            *request = request.take().or(open);
+        }
         for (i, side) in [ActiveSide::Left, ActiveSide::Right]
             .into_iter()
             .enumerate()
