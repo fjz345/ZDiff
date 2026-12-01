@@ -37,7 +37,7 @@ use zcommon_ui::style_window::role_color;
 use zcommon_ui::table::{Rows, Split, SplitColumn, SplitTable};
 
 use crate::folder::compare_picks::{
-    ComparePicks, Pick, PickEdit, pick_menu, show_pick_menu,
+    ComparePicks, Pick, PickEdit, PickRole, pick_menu, show_pick_menu,
 };
 use crate::folder::file_pairs::{FilePairs, PairEdit, Pairing, pair_menu, show_pair_menu};
 use crate::folder::folder_keymap::FolderAction;
@@ -70,7 +70,7 @@ mod tests;
 
 pub(crate) use cells::{
     RowMenuCtx, apply_cursor_request, left_else_right, open_on_double_click, open_on_key,
-    open_picked_diff, paint_pick_outline, picked_file, row_context_menu,
+    open_picked_diff, paint_pick_outline, picked_file, row_context_menu, row_files,
 };
 use cells::*;
 pub use look::*;

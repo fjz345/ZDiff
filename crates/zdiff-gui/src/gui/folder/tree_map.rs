@@ -20,7 +20,7 @@ use crate::folder::{
     fs_tree::{
         DiffState, FileSystemView, FolderRole, RowMenuCtx, RowsId, VisibleRowTwoFolderDiff,
         apply_cursor_request, left_else_right, open_on_double_click, open_on_key, open_picked_diff,
-        paint_pick_outline, row_context_menu,
+        paint_pick_outline, row_context_menu, row_files,
     },
     open_file::OpenFileSettings,
     roots::Side,
@@ -651,7 +651,7 @@ impl TreeMap {
                      Click selects, double-click opens the diff or a one-sided file, \
                      a folder click zooms in, \
                      Backspace or mouse back zooms out. Right-click for the tree's row menu, \
-                     {} picks a file to diff.\n\
+                     {} picks a file as the diff's Source, the selected box is its Target.\n\
                      Scroll zooms about the pointer and drag pans; middle-click or Fit \
                      shows the whole folder again.",
                     pick_key_text(ui.ctx())
@@ -871,9 +871,6 @@ impl TreeMap {
         }
         for &action in actions {
             *tool_message = match action {
-                FolderAction::OpenDiff if let Some(pair) = compare_picks.pair() => {
-                    open_picked_diff(views, &pair, diff_tool_config)
-                }
                 FolderAction::OpenDiff | FolderAction::OpenFile => {
                     let entry = cursor
                         .rel_path()
@@ -881,7 +878,13 @@ impl TreeMap {
                     let Some(entry) = entry.filter(|entry| !entry.is_dir) else {
                         continue;
                     };
-                    open_on_key(action, views, entry, diff_tool_config, open_file)
+                    let picked_pair = compare_picks
+                        .diff_pair_in(row_files(views, entry))
+                        .filter(|_| action == FolderAction::OpenDiff);
+                    match picked_pair {
+                        Some(pair) => open_picked_diff(views, &pair, diff_tool_config),
+                        None => open_on_key(action, views, entry, diff_tool_config, open_file),
+                    }
                 }
                 FolderAction::NextDiff
                 | FolderAction::PrevDiff
@@ -916,8 +919,14 @@ impl TreeMap {
         if let Some(action) = menu_choice.action {
             apply_row_action(ui.ctx(), action, root_requests);
         }
+        let selected = cursor
+            .rel_path()
+            .filter(|_| !compare_picks.is_empty())
+            .and_then(|at| rows.iter().find(|row| row.rel_path == at));
+        let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+        let target_moved = compare_picks.aim(selected.map(|entry| row_files(views, entry)));
         // The status line was drawn before this pane.
-        if *tool_message != tool_message_before {
+        if *tool_message != tool_message_before || target_moved {
             ui.ctx().request_repaint();
         }
     }
@@ -1987,12 +1996,20 @@ mod tests {
         assert_eq!(map.map.zoom, "", "a folder is not picked or zoomed into");
         assert!(map.picks.is_picked(Side::Folder1, "b.bin"));
         assert_eq!(map.message, None);
+        let pick = |side, rel_path: &str| Pick {
+            side,
+            rel_path: rel_path.to_owned(),
+        };
+        assert_eq!(
+            map.picks.diff_pair(),
+            Some([pick(Side::Folder1, "b.bin"), pick(Side::Folder2, "a/y.txt")])
+        );
         map.click("b.bin");
         assert!(map.picks.is_empty());
     }
 
     #[test]
-    fn a_ctrl_click_on_an_outlined_box_unpicks_whichever_sides_are_picked() {
+    fn a_ctrl_click_on_an_outlined_box_unpicks_it_whichever_side_is_picked() {
         let mut map = MapHarness::new(&[("x.txt", 3000), ("y.txt", 1000)]);
         let pick = |side| Pick {
             side,
@@ -2004,11 +2021,6 @@ mod tests {
         map.picks.toggle(pick(Side::Folder2));
         map.click("x.txt");
         assert!(map.picks.is_empty(), "the right side, picked in the tree");
-
-        map.picks.toggle(pick(Side::Folder1));
-        map.picks.toggle(pick(Side::Folder2));
-        map.click("x.txt");
-        assert!(map.picks.is_empty(), "both sides");
 
         map.click("x.txt");
         assert!(map.picks.is_picked(Side::Folder1, "x.txt"));

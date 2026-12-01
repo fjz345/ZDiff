@@ -1452,14 +1452,12 @@ fn in_the_map_ctrl_d_ctrl_enter_ctrl_click_and_a_double_click_open_as_in_the_tre
     assert_eq!(sides(&mut app), only_right);
 
     let (ctx, mut app) = map_app();
-    for name in ["+ only_right.txt", "a.txt"] {
-        let pos = painted_at(&ctx, &mut app, name);
-        ctrl_click_at(&ctx, &mut app, pos);
-    }
-    ctrl_d(&ctx, &mut app);
+    let pos = painted_at(&ctx, &mut app, "+ only_right.txt");
+    ctrl_click_at(&ctx, &mut app, pos);
+    press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
     assert_eq!(
         sides(&mut app),
-        [left.join("a.txt"), right.join(FOLDER_NAMES[1])].map(UniversalPath::Local)
+        [right.join(FOLDER_NAMES[1]), left.join("a.txt")].map(UniversalPath::Local)
     );
 
     for double_click_opens_file in [true, false] {
@@ -1492,20 +1490,8 @@ fn ctrl_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2) {
     }
 }
 
-fn ctrl_d(ctx: &egui::Context, app: &mut ZApp) {
-    let mut events = key_press(egui::Key::D, CTRL);
-    events.push(egui::Event::Key {
-        key: egui::Key::D,
-        physical_key: None,
-        pressed: false,
-        repeat: false,
-        modifiers: CTRL,
-    });
-    frame_texts(ctx, app, events);
-}
-
 #[test]
-fn ctrl_click_picks_two_files_that_ctrl_d_diffs_from_one_folder_or_across_and_esc_clears() {
+fn ctrl_click_outlines_a_source_that_ctrl_d_diffs_against_the_selected_file_and_esc_clears() {
     let dirs = folder_dirs();
     for (name, text) in [("a.txt", "a\nb\n"), ("b.txt", "a\nc\n")] {
         std::fs::write(dirs[0].path().join(name), text).unwrap();
@@ -1520,31 +1506,47 @@ fn ctrl_click_picks_two_files_that_ctrl_d_diffs_from_one_folder_or_across_and_es
         ctrl_click_at(&ctx, &mut app, pos);
     }
     assert_eq!(*app.folder.cursor_mut(), cursor);
-    let picked = [left.join("a.txt"), left.join("b.txt")].map(UniversalPath::Local);
+    let source_and_target = [left.join("b.txt"), left.join("a.txt")].map(UniversalPath::Local);
     for _ in 0..2 {
-        ctrl_d(&ctx, &mut app);
-        assert_eq!(sides(&mut app), picked);
+        press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
+        assert_eq!(sides(&mut app), source_and_target);
         frames_until_the_text_diff_shows(&ctx, &mut app);
         mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
         assert_eq!(viewers(&mut app), Some(Viewers::Folders));
     }
+    press_on_cursor_row(&ctx, &mut app, "b.txt", egui::Key::D);
+    assert_eq!(sides(&mut app), folders);
     frame_texts(
         &ctx,
         &mut app,
         key_press(egui::Key::Escape, egui::Modifiers::NONE),
     );
-    ctrl_d(&ctx, &mut app);
+    press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
     assert_eq!(sides(&mut app), folders);
 
     let (ctx, mut app) = shown_folder_app(&dirs);
-    for name in [FOLDER_NAMES[1], "a.txt"] {
-        let pos = painted_at(&ctx, &mut app, name);
-        ctrl_click_at(&ctx, &mut app, pos);
-    }
-    ctrl_d(&ctx, &mut app);
+    let pos = painted_at(&ctx, &mut app, FOLDER_NAMES[1]);
+    ctrl_click_at(&ctx, &mut app, pos);
+    press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
     assert_eq!(
         sides(&mut app),
-        [left.join("a.txt"), right.join(FOLDER_NAMES[1])].map(UniversalPath::Local)
+        [right.join(FOLDER_NAMES[1]), left.join("a.txt")].map(UniversalPath::Local)
+    );
+}
+
+#[test]
+fn the_row_menu_picks_a_source_and_diffs_it_with_the_right_clicked_rows_target() {
+    let dirs = a_txt_pair_dirs();
+    let [left, right] = dirs.each_ref().map(|dir| dir.path().to_owned());
+    let (ctx, mut app) = shown_folder_app(&dirs);
+
+    row_menu_item(&ctx, &mut app, FOLDER_NAMES[1], "Pick as Source");
+    let name = right_side_name(&ctx, &mut app, "a.txt");
+    click_at(&ctx, &mut app, name, egui::PointerButton::Secondary, 1);
+    click_text(&ctx, &mut app, "Diff Source With Target");
+    assert_eq!(
+        sides(&mut app),
+        [right.join(FOLDER_NAMES[1]), left.join("a.txt")].map(UniversalPath::Local)
     );
 }
 

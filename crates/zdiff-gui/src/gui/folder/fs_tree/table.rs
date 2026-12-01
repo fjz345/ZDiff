@@ -91,10 +91,6 @@ pub fn draw_ui_folder_tree(
     let two_folder_mode = matches!(mode, TreeMode::TwoFolder(_));
     let details = matches!(&mode, TreeMode::TwoFolder(table) if table.details);
     let tool_message_before = tool_message.clone();
-    let picked_pair = match &mode {
-        TreeMode::TwoFolder(two_folder) => two_folder.compare_picks.pair(),
-        TreeMode::SingleSide { .. } => None,
-    };
 
     // Every frame rather than at each rebuild or collapse: filter, rescan, the collapse
     // buttons and the expander arrows all change the rows, and this sees all of them.
@@ -151,11 +147,6 @@ pub fn draw_ui_folder_tree(
         let target = match action {
             FolderAction::NextDiff => cursor.next_diff(cursor_rows),
             FolderAction::PrevDiff => cursor.prev_diff(cursor_rows),
-            FolderAction::OpenDiff if let Some(pair) = &picked_pair => {
-                let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
-                *tool_message = open_picked_diff(views, pair, diff_tool_config);
-                continue;
-            }
             FolderAction::OpenDiff | FolderAction::OpenFile => {
                 let Some(CursorRequest::Open(rel_path)) = cursor.enter(cursor_rows) else {
                     continue;
@@ -165,7 +156,16 @@ pub fn draw_ui_folder_tree(
                     continue;
                 };
                 let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
-                *tool_message = open_on_key(*action, views, entry, diff_tool_config, open_file);
+                let picked_pair = match &mode {
+                    TreeMode::TwoFolder(two_folder) if *action == FolderAction::OpenDiff => {
+                        two_folder.compare_picks.diff_pair_in(row_files(views, entry))
+                    }
+                    _ => None,
+                };
+                *tool_message = match picked_pair {
+                    Some(pair) => open_picked_diff(views, &pair, diff_tool_config),
+                    None => open_on_key(*action, views, entry, diff_tool_config, open_file),
+                };
                 continue;
             }
             FolderAction::Refresh
@@ -282,6 +282,14 @@ pub fn draw_ui_folder_tree(
             .as_ref()
             .map(|(side, rel_path)| (*side, rel_path.as_str())),
     });
+    if let Some(two_folder) = two_folder.as_mut() {
+        let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+        let selected = selected_row.map(|i| &visible_rows[drawn_rows[i]]);
+        // The status line was drawn before this pane.
+        if two_folder.compare_picks.aim(selected.map(|entry| row_files(views, entry))) {
+            ui.ctx().request_repaint();
+        }
+    }
     let picks = two_folder.as_ref().map(|t| t.compare_picks.clone());
     let shown = shown_sides(two_folder.as_ref().is_some_and(|t| t.swapped));
     let (find_matcher, match_path, find_chip_query) =

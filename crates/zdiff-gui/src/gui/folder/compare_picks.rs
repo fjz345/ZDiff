@@ -8,70 +8,112 @@ pub struct Pick {
     pub rel_path: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickRole {
+    Source,
+    Target,
+}
+
+impl PickRole {
+    pub fn name(self) -> &'static str {
+        match self {
+            PickRole::Source => "Source",
+            PickRole::Target => "Target",
+        }
+    }
+}
+
+/// The outline is the diff's Source (left); `aim` sets its Target (right) from the selected row.
 #[derive(Debug, Clone, Default)]
 pub struct ComparePicks {
-    picks: Vec<Pick>,
+    outlines: Vec<Pick>,
+    target: Option<Pick>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickEdit {
     Toggle(Pick),
     Clear,
-    DiffPicked,
+    DiffTarget,
     DiffWith(Pick),
 }
 
-const MAX_PICKS: usize = 2;
+const MAX_OUTLINES: usize = 1;
+const SIDES: [Side; 2] = [Side::Folder1, Side::Folder2];
 
 impl ComparePicks {
     pub fn is_empty(&self) -> bool {
-        self.picks.is_empty()
+        self.outlines.is_empty()
     }
 
     pub fn is_picked(&self, side: Side, rel_path: &str) -> bool {
-        self.picks
+        self.outlines
             .iter()
             .any(|pick| pick.side == side && pick.rel_path == rel_path)
     }
 
     pub fn toggle(&mut self, pick: Pick) {
-        if let Some(i) = self.picks.iter().position(|picked| *picked == pick) {
-            self.picks.remove(i);
+        self.target = None;
+        if let Some(i) = self.outlines.iter().position(|picked| *picked == pick) {
+            self.outlines.remove(i);
             return;
         }
-        if self.picks.len() == MAX_PICKS {
-            self.picks.remove(0);
+        if self.outlines.len() == MAX_OUTLINES {
+            self.outlines.remove(0);
         }
-        self.picks.push(pick);
+        self.outlines.push(pick);
     }
 
     pub fn clear(&mut self) {
-        self.picks.clear();
+        self.outlines.clear();
+        self.target = None;
     }
 
     pub fn retain(&mut self, keep: impl FnMut(&Pick) -> bool) {
-        self.picks.retain(keep);
+        self.outlines.retain(keep);
+        self.target = None;
     }
 
-    fn diff_order(&self) -> Option<[usize; 2]> {
-        match &self.picks[..] {
-            [first, second] if (first.side, second.side) == (Side::Folder2, Side::Folder1) => {
-                Some([1, 0])
-            }
-            [_, _] => Some([0, 1]),
-            _ => None,
-        }
+    fn source(&self) -> Option<&Pick> {
+        self.outlines.last()
     }
 
-    pub fn pair(&self) -> Option<[Pick; 2]> {
-        Some(self.diff_order()?.map(|i| self.picks[i].clone()))
-    }
-
-    pub fn diff_position(&self, side: Side, rel_path: &str) -> Option<usize> {
-        self.diff_order()?.iter().position(|&i| {
-            let pick = &self.picks[i];
-            pick.side == side && pick.rel_path == rel_path
+    fn target_in(&self, row_files: [Option<&str>; 2]) -> Option<Pick> {
+        let source = self.source()?;
+        let across = usize::from(source.side == Side::Folder1);
+        [across, 1 - across].into_iter().find_map(|side| {
+            let pick = Pick {
+                side: SIDES[side],
+                rel_path: row_files[side]?.to_owned(),
+            };
+            (pick != *source).then_some(pick)
         })
+    }
+
+    pub fn aim(&mut self, row_files: Option<[Option<&str>; 2]>) -> bool {
+        let target = row_files.and_then(|row_files| self.target_in(row_files));
+        let changed = target != self.target;
+        self.target = target;
+        changed
+    }
+
+    pub fn diff_pair(&self) -> Option<[Pick; 2]> {
+        Some([self.source()?.clone(), self.target.clone()?])
+    }
+
+    pub fn diff_pair_in(&self, row_files: [Option<&str>; 2]) -> Option<[Pick; 2]> {
+        Some([self.source()?.clone(), self.target_in(row_files)?])
+    }
+
+    pub fn role(&self, side: Side, rel_path: &str) -> Option<PickRole> {
+        let is = |pick: &Pick| pick.side == side && pick.rel_path == rel_path;
+        if self.source().is_some_and(is) {
+            Some(PickRole::Source)
+        } else if self.target.as_ref().is_some_and(is) {
+            Some(PickRole::Target)
+        } else {
+            None
+        }
     }
 
     pub fn apply(&mut self, edit: PickEdit) -> Option<[Pick; 2]> {
@@ -84,61 +126,41 @@ impl ComparePicks {
                 self.clear();
                 None
             }
-            PickEdit::DiffPicked => self.pair(),
-            PickEdit::DiffWith(other) => match &self.picks[..] {
-                [picked] => ComparePicks {
-                    picks: vec![picked.clone(), other],
-                }
-                .pair(),
-                picks => {
-                    log::warn!(
-                        "Diff With needs exactly one picked file, not {}",
-                        picks.len()
-                    );
+            PickEdit::DiffTarget => self.diff_pair(),
+            PickEdit::DiffWith(other) => match self.source() {
+                Some(source) => Some([source.clone(), other]),
+                None => {
+                    log::warn!("Diff With needs a picked Source file");
                     None
                 }
             },
         }
     }
 
-    pub fn status_text(
-        &self,
-        swapped: bool,
-        diff_key: Option<&str>,
-        pick_key: &str,
-    ) -> Option<String> {
-        let column = |position: usize| {
-            let left = (position == 0) != swapped;
-            if left { "left" } else { "right" }
-        };
-        let side_position = |side: Side| usize::from(side == Side::Folder2);
+    pub fn status_text(&self, diff_key: Option<&str>) -> Option<String> {
         let name = |pick: &Pick| file_name(&pick.rel_path).to_owned();
-        match &self.picks[..] {
-            [] => None,
-            [pick] => Some(format!(
-                "Picked: {} ({})    {pick_key} a second file to diff with it, Esc clears",
-                name(pick),
-                column(side_position(pick.side))
-            )),
-            _ => {
-                let [left, right] = self.pair()?;
+        let source = name(self.source()?);
+        Some(match &self.target {
+            Some(target) => {
                 let diff = diff_key.map_or_else(String::new, |key| format!("{key} diffs them, "));
-                Some(format!(
-                    "Picked: {} ({}) \u{2194} {} ({})    {diff}Esc clears",
-                    name(&left),
-                    column(0),
-                    name(&right),
-                    column(1)
-                ))
+                format!(
+                    "Source: {source} \u{2192} Target: {}    {diff}Esc clears",
+                    name(target)
+                )
             }
-        }
+            None => {
+                let press = diff_key.map_or_else(String::new, |key| format!(" and press {key}"));
+                format!("Source: {source}    select the Target file{press}, Esc clears")
+            }
+        })
     }
 
     pub fn rel_paths(&self) -> String {
-        let lines: Vec<String> = self
-            .picks
-            .iter()
-            .map(|pick| format!("{}: {}", pick.side, pick.rel_path))
+        let roles = self.source().map(|source| (PickRole::Source, source));
+        let lines: Vec<String> = roles
+            .into_iter()
+            .chain(self.target.as_ref().map(|target| (PickRole::Target, target)))
+            .map(|(role, pick)| format!("{}: {}: {}", role.name(), pick.side, pick.rel_path))
             .collect();
         lines.join("\n")
     }
@@ -146,7 +168,7 @@ impl ComparePicks {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PickMenu {
-    pub diff_picked: bool,
+    pub diff_target: bool,
     pub diff_with: Option<String>,
     pub pick: bool,
     pub unpick: bool,
@@ -154,13 +176,15 @@ pub struct PickMenu {
 }
 
 pub fn pick_menu(picks: &ComparePicks, clicked_file: Option<&Pick>) -> PickMenu {
-    let picked = clicked_file.is_some_and(|clicked| picks.picks.contains(clicked));
-    let diff_with = match (&picks.picks[..], clicked_file) {
-        ([single], Some(_)) if !picked => Some(single.rel_path.clone()),
+    let picked = clicked_file.is_some_and(|clicked| picks.outlines.contains(clicked));
+    let diff_target = picks.diff_pair().is_some();
+    let is_target = clicked_file.is_some() && clicked_file == picks.target.as_ref();
+    let diff_with = match (picks.source(), clicked_file) {
+        (Some(source), Some(_)) if !picked && !is_target => Some(source.rel_path.clone()),
         _ => None,
     };
     PickMenu {
-        diff_picked: picks.picks.len() == MAX_PICKS,
+        diff_target,
         diff_with,
         pick: clicked_file.is_some() && !picked,
         unpick: picked,
@@ -188,13 +212,13 @@ pub fn show_pick_menu(
             .expect("the menu offers file items only for a clicked file")
             .clone()
     };
-    if menu.diff_picked {
-        let mut button = egui::Button::new("Diff Picked Files");
+    if menu.diff_target {
+        let mut button = egui::Button::new("Diff Source With Target");
         if let Some(key) = diff_key {
             button = button.shortcut_text(key);
         }
         if ui.add(button).clicked() {
-            edit = Some(PickEdit::DiffPicked);
+            edit = Some(PickEdit::DiffTarget);
         }
     }
     if let Some(picked) = &menu.diff_with
@@ -208,12 +232,15 @@ pub fn show_pick_menu(
     let toggle = if menu.unpick {
         Some("Unpick")
     } else {
-        menu.pick.then_some("Pick for Diff")
+        menu.pick.then_some("Pick as Source")
     };
     if let Some(text) = toggle
         && ui
             .add(egui::Button::new(text).shortcut_text(pick_key_text(ui.ctx())))
-            .on_hover_text("Pick two files, on either side or the same one, to diff them")
+            .on_hover_text(
+                "The outlined file is the diff's Source (left), \
+                 the selected row's file its Target (right)",
+            )
             .clicked()
     {
         edit = Some(PickEdit::Toggle(clicked()));
@@ -256,62 +283,87 @@ mod tests {
     }
 
     #[test]
-    fn a_third_pick_drops_the_oldest_and_picking_again_unpicks() {
-        let mut picks = picked(&[left("a"), left("b"), right("c")]);
+    fn one_file_is_outlined_at_a_time_and_ctrl_clicking_it_again_unpicks() {
+        let mut picks = picked(&[left("a"), right("b")]);
         assert!(!picks.is_picked(Side::Folder1, "a"));
-        assert!(picks.is_picked(Side::Folder1, "b"));
-        assert!(picks.is_picked(Side::Folder2, "c"));
+        assert!(picks.is_picked(Side::Folder2, "b"));
 
-        picks.toggle(left("b"));
-        assert!(!picks.is_picked(Side::Folder1, "b"));
-        assert_eq!(picks.pair(), None);
-
-        picks.toggle(left("c"));
-        assert!(picks.is_picked(Side::Folder1, "c") && picks.is_picked(Side::Folder2, "c"));
-    }
-
-    #[test]
-    fn picks_on_both_sides_diff_left_against_right_and_on_one_side_in_pick_order() {
-        let both_sides = [left("a"), right("b")];
-        let swapped_order = picked(&[right("b"), left("a")]);
-        assert_eq!(picked(&both_sides).pair(), Some(both_sides.clone()));
-        assert_eq!(swapped_order.pair(), Some(both_sides));
-        assert_eq!(swapped_order.diff_position(Side::Folder1, "a"), Some(0));
-        assert_eq!(swapped_order.diff_position(Side::Folder2, "b"), Some(1));
-
-        for side in [Side::Folder1, Side::Folder2] {
-            let one_side = picked(&[pick(side, "z"), pick(side, "a")]);
-            assert_eq!(one_side.pair(), Some([pick(side, "z"), pick(side, "a")]));
-            assert_eq!(one_side.diff_position(side, "z"), Some(0));
-        }
-        assert_eq!(picked(&[left("a")]).diff_position(Side::Folder1, "a"), None);
-    }
-
-    #[test]
-    fn diff_with_pairs_the_single_pick_with_the_clicked_file_without_picking_it() {
-        let mut picks = picked(&[right("b")]);
-        assert_eq!(
-            picks.apply(PickEdit::DiffWith(left("a"))),
-            Some([left("a"), right("b")])
-        );
-        assert_eq!(
-            picks.apply(PickEdit::DiffWith(right("c"))),
-            Some([right("b"), right("c")])
-        );
-        assert!(!picks.is_picked(Side::Folder1, "a"));
-
-        picks.toggle(left("a"));
-        assert_eq!(picks.apply(PickEdit::DiffWith(right("c"))), None);
-        assert_eq!(
-            picks.apply(PickEdit::DiffPicked),
-            Some([left("a"), right("b")])
-        );
-        assert_eq!(picks.apply(PickEdit::Clear), None);
+        picks.toggle(right("b"));
         assert!(picks.is_empty());
     }
 
     #[test]
-    fn the_menu_offers_diff_with_only_on_another_file_while_one_is_picked() {
+    fn the_target_is_the_selected_rows_file_across_from_the_source_else_its_other_file() {
+        let target = |source: &ComparePicks, row_files| {
+            source.diff_pair_in(row_files).map(|[_, target]| target)
+        };
+        let on_left = picked(&[left("a")]);
+        assert_eq!(target(&on_left, [Some("b"), Some("b")]), Some(right("b")));
+        assert_eq!(target(&on_left, [Some("b"), None]), Some(left("b")));
+        assert_eq!(target(&on_left, [None, Some("c")]), Some(right("c")));
+        assert_eq!(target(&on_left, [Some("x"), Some("y")]), Some(right("y")));
+        assert_eq!(target(&on_left, [Some("a"), Some("a")]), Some(right("a")));
+        assert_eq!(target(&on_left, [Some("a"), None]), None);
+        assert_eq!(target(&on_left, [None, None]), None);
+
+        let on_right = picked(&[right("a")]);
+        assert_eq!(target(&on_right, [Some("b"), Some("b")]), Some(left("b")));
+        assert_eq!(target(&on_right, [None, Some("b")]), Some(right("b")));
+        assert_eq!(target(&on_right, [Some("a"), Some("a")]), Some(left("a")));
+
+        assert_eq!(target(&ComparePicks::default(), [Some("b"), Some("b")]), None);
+    }
+
+    #[test]
+    fn the_diff_is_the_source_left_against_the_target_right_whichever_columns_they_are_in() {
+        let mut picks = picked(&[right("a")]);
+        assert_eq!(
+            picks.diff_pair_in([Some("b"), Some("b")]),
+            Some([right("a"), left("b")])
+        );
+        assert_eq!(picks.apply(PickEdit::DiffTarget), None, "nothing aimed at yet");
+
+        picks.aim(Some([Some("b"), None]));
+        assert_eq!(
+            picks.apply(PickEdit::DiffTarget),
+            Some([right("a"), left("b")])
+        );
+        assert_eq!(
+            picks.apply(PickEdit::DiffWith(right("c"))),
+            Some([right("a"), right("c")])
+        );
+        assert!(!picks.is_picked(Side::Folder2, "c"));
+
+        assert_eq!(picks.apply(PickEdit::Clear), None);
+        assert!(picks.is_empty());
+        assert_eq!(picks.apply(PickEdit::DiffWith(right("c"))), None);
+        assert_eq!(picks.apply(PickEdit::DiffTarget), None);
+    }
+
+    #[test]
+    fn the_outline_is_the_source_and_the_aimed_file_the_target_until_the_outline_changes() {
+        let mut picks = picked(&[left("a")]);
+        assert!(picks.aim(Some([Some("b"), Some("b")])));
+        assert!(!picks.aim(Some([Some("b"), Some("b")])));
+        assert_eq!(picks.role(Side::Folder1, "a"), Some(PickRole::Source));
+        assert_eq!(picks.role(Side::Folder2, "b"), Some(PickRole::Target));
+        assert_eq!(picks.role(Side::Folder1, "b"), None);
+
+        picks.toggle(right("b"));
+        assert_eq!(picks.role(Side::Folder2, "b"), Some(PickRole::Source));
+        assert_eq!(picks.diff_pair(), None);
+        assert!(picks.aim(Some([Some("b"), Some("b")])));
+        assert_eq!(picks.role(Side::Folder1, "b"), Some(PickRole::Target));
+
+        assert!(picks.aim(None));
+        assert_eq!(picks.diff_pair(), None);
+        picks.aim(Some([Some("b"), Some("b")]));
+        picks.clear();
+        assert_eq!(picks.role(Side::Folder1, "b"), None);
+    }
+
+    #[test]
+    fn the_menu_offers_diff_with_on_another_file_and_diff_source_with_target_once_aimed() {
         let none = ComparePicks::default();
         assert_eq!(
             pick_menu(&none, Some(&left("a"))),
@@ -322,7 +374,7 @@ mod tests {
         );
         assert_eq!(pick_menu(&none, None), PickMenu::default());
 
-        let one = picked(&[left("a")]);
+        let mut one = picked(&[left("a")]);
         assert_eq!(
             pick_menu(&one, Some(&right("a"))),
             PickMenu {
@@ -348,11 +400,21 @@ mod tests {
             }
         );
 
-        let two = picked(&[left("a"), left("b")]);
+        one.aim(Some([Some("b"), Some("b")]));
         assert_eq!(
-            pick_menu(&two, Some(&right("c"))),
+            pick_menu(&one, Some(&right("b"))),
             PickMenu {
-                diff_picked: true,
+                diff_target: true,
+                pick: true,
+                clear: true,
+                ..PickMenu::default()
+            }
+        );
+        assert_eq!(
+            pick_menu(&one, Some(&left("b"))),
+            PickMenu {
+                diff_target: true,
+                diff_with: Some("a".to_owned()),
                 pick: true,
                 clear: true,
                 ..PickMenu::default()

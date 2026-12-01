@@ -488,7 +488,7 @@ impl FolderState {
         }
     }
 
-    fn ui_status_rows_bottom_up(&mut self, ui: &mut egui::Ui, swapped: bool) -> bool {
+    fn ui_status_rows_bottom_up(&mut self, ui: &mut egui::Ui) -> bool {
         let working = self.file_system_1_scan.is_scanning()
             || self.file_system_2_scan.is_scanning()
             || self.tree_compare.is_comparing();
@@ -497,7 +497,7 @@ impl FolderState {
             self.file_system_model_1_view.is_some() || self.file_system_model_2_view.is_some();
         if working {
             ui_tool_message(ui, self.tool_message.as_ref());
-            ui_compare_picks(ui, &self.compare_picks, swapped, diff_key.as_deref());
+            ui_compare_picks(ui, &self.compare_picks, diff_key.as_deref());
             ui_compare_progress(ui, &mut self.tree_compare);
             ui_scan_progress(ui, Side::Folder2, &mut self.file_system_2_scan);
             ui_scan_progress(ui, Side::Folder1, &mut self.file_system_1_scan);
@@ -515,7 +515,7 @@ impl FolderState {
                 .as_ref()
                 .and(self.row_counts.as_ref().map(|(_, counts)| counts));
             ui_tool_message(ui, self.tool_message.as_ref());
-            ui_compare_picks(ui, &self.compare_picks, swapped, diff_key.as_deref());
+            ui_compare_picks(ui, &self.compare_picks, diff_key.as_deref());
             ui_status_summary(
                 ui,
                 row_counts,
@@ -1289,7 +1289,7 @@ impl FolderPanes {
         }
         ui.with_layout(Layout::bottom_up(egui::Align::Min), |ui| {
             let timed = frame_stats::scope("Status line");
-            if app_ctx.ui_status_rows_bottom_up(ui, swapped) {
+            if app_ctx.ui_status_rows_bottom_up(ui) {
                 ui.separator();
             }
             drop(timed);
