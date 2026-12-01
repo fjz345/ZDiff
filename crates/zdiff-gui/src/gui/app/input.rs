@@ -230,6 +230,9 @@ impl ZApp {
                         | FileAction::DiffOnly
                         | FileAction::FewerContextRows
                         | FileAction::MoreContextRows => toggle_option(app_state_ctx, action),
+                        FileAction::CollapseAllExpanded => {
+                            app_state_ctx.diff_processor.collapse_all_blocks()
+                        }
                         FileAction::ToggleAllOptions => toggle_all_options(
                             &mut app_state_ctx.toggle_all,
                             &mut app_state_ctx.diff_options,

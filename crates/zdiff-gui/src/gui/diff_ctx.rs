@@ -319,6 +319,10 @@ impl RowBlock {
         self.hidden == 0
     }
 
+    pub fn revealed(&self) -> bool {
+        self.expanded() || self.rows.len() > 1
+    }
+
     /// The `Collapsed` row, or the first row of an expanded block.
     pub fn button_row(&self) -> usize {
         self.rows.start + self.top
@@ -373,6 +377,7 @@ pub enum BlockToggle {
     ExpandUp,
     ExpandToScope,
     Collapse,
+    CollapseAll,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1670,6 +1675,7 @@ impl DiffProcessor {
             }),
             BlockToggle::ExpandToScope => self.expand_block_to_scope(key),
             BlockToggle::Collapse => self.set_block_expanded(key, false),
+            BlockToggle::CollapseAll => self.collapse_all_blocks(),
         }
     }
 
@@ -1681,6 +1687,19 @@ impl DiffProcessor {
             BlockReveal::default()
         };
         self.set_block_reveal(key, |_, _| reveal);
+    }
+
+    pub fn has_expanded_blocks(&self) -> bool {
+        self.expansion.is_some()
+    }
+
+    pub fn collapse_all_blocks(&mut self) {
+        let Some(old) = self.get_minimal_diff_ctx() else {
+            return;
+        };
+        if self.expansion.take().is_some() {
+            self.follow_held_rows(&old);
+        }
     }
 
     fn reveal_block_from(&mut self, key: usize, from: usize) {
@@ -1764,7 +1783,11 @@ impl DiffProcessor {
             let base = self.get_minimal_diff_ctx().expect("diff shown above");
             self.expansion = Some(RowExpansion::new(&base, keys));
         }
-        let new = self.get_minimal_diff_ctx().expect("diff shown above");
+        self.follow_held_rows(&old);
+    }
+
+    fn follow_held_rows(&mut self, old: &MinimalDiffCtx) {
+        let new = self.get_minimal_diff_ctx().expect("diff still shown");
 
         let remap = |row| remap_row(&old.row_blocks, &new.row_blocks, row);
         let current = self.current_find_hit();
@@ -3601,6 +3624,72 @@ mod tests {
                     format!("{:?}", collapsed.precomputed_diffs)
                 );
                 assert_eq!(ctx.precomputed_file_rows, collapsed.precomputed_file_rows);
+            }
+
+            fn two_gap_pair(dir: &Path) -> Pair {
+                let write = |name: &str, edit: bool| {
+                    let contents: String = (1..=39)
+                        .map(|n| match edit && [3, 20, 37].contains(&n) {
+                            true => format!("edit_{n}\n"),
+                            false => format!("keep_{n}\n"),
+                        })
+                        .collect();
+                    let path = dir.join(name);
+                    std::fs::write(&path, contents).unwrap();
+                    load(&UniversalPath::from(path))
+                };
+                (write("left.rs", false), write("right.rs", true))
+            }
+
+            #[test]
+            fn collapsing_all_restores_the_collapsed_rows_and_keeps_the_find_hit_on_its_line() {
+                let dir = tempfile::tempdir().unwrap();
+                let pair = two_gap_pair(dir.path());
+                let (mut processor, collapsed) = opened(&diff_only(&pair, 2));
+                let [first, second] = collapsed_rows(&collapsed.diff_rows)[..] else {
+                    panic!("expected two collapsed rows: {:#?}", collapsed.diff_rows);
+                };
+                let found = row_of_left_line(&collapsed.diff_rows, 38);
+                processor.update_find(plain_find("keep_38", true, &collapsed));
+                assert!(processor.get_scroll_to_row().is_some());
+
+                processor.set_block_expanded(first, true);
+                processor.toggle_block(second, BlockToggle::ExpandDown);
+                assert!(processor.has_expanded_blocks());
+                let expanded = processor.get_minimal_diff_ctx().expect("diff still shown");
+                assert_ne!(row_of_left_line(&expanded.diff_rows, 38), found);
+
+                processor.collapse_all_blocks();
+                let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
+
+                assert!(!processor.has_expanded_blocks());
+                assert_eq!(
+                    format!("{:?}", ctx.diff_rows),
+                    format!("{:?}", collapsed.diff_rows)
+                );
+                assert_eq!(ctx.row_blocks, collapsed.row_blocks);
+                assert_eq!(
+                    format!("{:?}", ctx.precomputed_diffs),
+                    format!("{:?}", collapsed.precomputed_diffs)
+                );
+                assert_eq!(ctx.precomputed_file_rows, collapsed.precomputed_file_rows);
+                assert_eq!(*processor.active_highlights, [found]);
+                assert_eq!(processor.find_scroll_to_row().map(|s| s.start), Some(found));
+                assert_eq!(processor.get_scroll_to_row(), None, "collapsing must not scroll");
+            }
+
+            #[test]
+            fn collapsing_all_with_nothing_expanded_or_no_diff_shown_changes_nothing() {
+                let mut processor = DiffProcessor::default();
+                processor.collapse_all_blocks();
+                assert!(!processor.has_expanded_blocks());
+
+                let dir = tempfile::tempdir().unwrap();
+                let pair = two_gap_pair(dir.path());
+                let (mut processor, collapsed) = opened(&diff_only(&pair, 2));
+                processor.collapse_all_blocks();
+                let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
+                assert_eq!(ctx.row_blocks, collapsed.row_blocks);
             }
 
             #[test]

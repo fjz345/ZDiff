@@ -217,6 +217,18 @@ impl ZApp {
                                 *goto_open = true;
                             }
                         });
+                        ui.add_enabled_ui(!folders && diff_processor.has_expanded_blocks(), |ui| {
+                            if menu_item(
+                                ui,
+                                "Collapse All Expanded",
+                                keymap,
+                                FileAction::CollapseAllExpanded,
+                            )
+                            .clicked()
+                            {
+                                diff_processor.collapse_all_blocks();
+                            }
+                        });
                     });
 
                     ui.menu_button("Options", |ui| {

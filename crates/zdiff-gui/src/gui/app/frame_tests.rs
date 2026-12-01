@@ -23,9 +23,11 @@ use crate::{
         tree_filter::{StateClass, StateSet},
         view::FolderView,
     },
+    keybindings::FileAction,
     ui_egui::text_mode::TextMode,
     viewer::{ViewerKind, Viewers, hex_strings::HexMode},
 };
+use zcommon_ui::keymap::Shortcut;
 
 const FRAME_AT_60_HZ: Duration = Duration::from_micros(16_667);
 const SCREEN: egui::Vec2 = egui::vec2(1600.0, 1000.0);
@@ -1582,4 +1584,61 @@ fn right_clicking_a_line_number_opens_the_same_menu_as_its_code() {
     let from_code = menu_texts(&code);
     assert!(!from_code.is_empty(), "right-clicking the code opened no menu");
     assert_eq!(menu_texts(&line_number), from_code);
+}
+
+#[test]
+fn collapse_all_expanded_runs_from_a_bound_key_the_file_menu_and_a_band_menu() {
+    fn has_expanded_blocks(app: &mut ZApp) -> bool {
+        app.state.as_mut().unwrap().ctx_mut().diff_processor.has_expanded_blocks()
+    }
+    fn expand_first_block(app: &mut ZApp) {
+        let diff = &mut app.state.as_mut().unwrap().ctx_mut().diff_processor;
+        let first = diff.get_minimal_diff_ctx().unwrap().row_blocks[0].key;
+        diff.set_block_expanded(first, true);
+        assert!(diff.has_expanded_blocks());
+    }
+
+    let dir = tempdir().unwrap();
+    let lines = |edit: bool| -> String {
+        (1..=39)
+            .map(|n| match edit && [3, 20, 37].contains(&n) {
+                true => format!("edit_{n}\n"),
+                false => format!("keep_{n}\n"),
+            })
+            .collect()
+    };
+    let paths = write_pair(dir.path(), "txt", lines(false).as_bytes(), lines(true).as_bytes());
+    let ctrl_alt = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        alt: true,
+        ..egui::Modifiers::NONE
+    };
+    let (ctx, mut app) = loaded_app(&paths, |state| {
+        state.diff_options.diff_only_with_extra_rows = Some(2);
+        *state.keybindings.keymap.shortcuts_mut(FileAction::CollapseAllExpanded) =
+            vec![Shortcut::Key {
+                key: egui::Key::K,
+                modifiers: ctrl_alt,
+            }];
+    });
+
+    expand_first_block(&mut app);
+    frame_texts(&ctx, &mut app, key_press(egui::Key::K, ctrl_alt));
+    assert!(!has_expanded_blocks(&mut app), "the bound key");
+
+    expand_first_block(&mut app);
+    click_text(&ctx, &mut app, "File");
+    click_text(&ctx, &mut app, "Collapse All Expanded");
+    assert!(!has_expanded_blocks(&mut app), "the File menu");
+
+    expand_first_block(&mut app);
+    let painted = painted_texts(&ctx, &mut app, Vec::new());
+    let (_, second_band) = painted
+        .iter()
+        .find(|(text, _)| text == "12 hidden lines")
+        .expect("the second block's band is painted");
+    click_at(&ctx, &mut app, *second_band, egui::PointerButton::Secondary, 1);
+    click_text(&ctx, &mut app, "Collapse All Expanded");
+    assert!(!has_expanded_blocks(&mut app), "the band menu");
 }

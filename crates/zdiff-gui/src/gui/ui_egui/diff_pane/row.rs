@@ -363,7 +363,7 @@ impl FileDiffPane {
                     if band.hovered {
                         paint_band_hover(ui, extended_rect);
                     }
-                    band_hit(ui, band_id(band.block), band.block, band.shown_rows, band.request);
+                    band_hit(ui, band_id(band.block), band.block, band.shown_rows, band.any_revealed, band.request);
                 }
 
                 ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
@@ -385,7 +385,7 @@ impl FileDiffPane {
                         ui.add(egui::Label::new(collapsed_label(block)).selectable(false));
                         if let Some(band) = band.as_mut() {
                             let id = band_id(band.block);
-                            band_buttons(ui, id, band.block, band.shown_rows, band.request);
+                            band_buttons(ui, id, band.block, band.shown_rows, band.any_revealed, band.request);
                         }
 
                         if selectable {

@@ -3,6 +3,7 @@ use super::*;
 pub(in crate::ui_egui) struct BlockBand<'a> {
     pub(in crate::ui_egui) block: &'a RowBlock,
     pub(in crate::ui_egui) shown_rows: usize,
+    pub(in crate::ui_egui) any_revealed: bool,
     pub(in crate::ui_egui) hovered: bool,
     pub(in crate::ui_egui) request: &'a mut BlockRequest,
 }
@@ -29,11 +30,10 @@ pub(super) fn block_actions(block: &RowBlock, shown_rows: usize) -> Vec<BlockTog
 }
 
 fn band_actions(block: &RowBlock) -> Vec<BlockToggle> {
-    let fully_collapsed = !block.expanded() && block.rows.len() == 1;
     offered([
         (!block.expanded(), BlockToggle::ExpandToScope),
         (!block.expanded(), BlockToggle::Expand),
-        (!fully_collapsed, BlockToggle::Collapse),
+        (block.revealed(), BlockToggle::Collapse),
     ])
     .collect()
 }
@@ -64,6 +64,10 @@ pub(super) fn block_action_text(toggle: BlockToggle, block: &RowBlock) -> (Strin
                 lines => format!("Collapse {lines} lines"),
             },
         ),
+        BlockToggle::CollapseAll => (
+            "Collapse All".to_owned(),
+            "Hide again every line shown in any collapsed block of this diff".to_owned(),
+        ),
     }
 }
 
@@ -84,9 +88,14 @@ pub(super) fn block_menu(
     ui: &mut egui::Ui,
     block: &RowBlock,
     shown_rows: usize,
+    any_revealed: bool,
     request: &mut BlockRequest,
 ) {
-    for toggle in block_actions(block, shown_rows) {
+    let collapse_all = any_revealed.then_some(BlockToggle::CollapseAll);
+    for toggle in block_actions(block, shown_rows).into_iter().chain(collapse_all) {
+        if toggle == BlockToggle::CollapseAll {
+            ui.separator();
+        }
         let hover = block_action_text(toggle, block).1;
         if ui
             .button(block_menu_label(toggle, block))
@@ -110,6 +119,7 @@ fn block_menu_label(toggle: BlockToggle, block: &RowBlock) -> String {
         BlockToggle::ExpandToScope => "Expand to Scope".to_owned(),
         BlockToggle::Expand => format!("Expand All {}", lines(block.hidden)),
         BlockToggle::Collapse => format!("Collapse {}", lines(block.total())),
+        BlockToggle::CollapseAll => FileAction::CollapseAllExpanded.label().to_owned(),
     }
 }
 
@@ -155,6 +165,7 @@ pub(super) fn band_hit(
     id: egui::Id,
     block: &RowBlock,
     shown_rows: usize,
+    any_revealed: bool,
     request: &mut BlockRequest,
 ) {
     let response = ui
@@ -167,7 +178,7 @@ pub(super) fn band_hit(
     if response.clicked() {
         *request = Some((block.key, BlockToggle::Expand));
     }
-    response.context_menu(|ui| block_menu(ui, block, shown_rows, request));
+    response.context_menu(|ui| block_menu(ui, block, shown_rows, any_revealed, request));
 }
 
 fn band_button_width(galley: &egui::Galley) -> f32 {
@@ -179,6 +190,7 @@ pub(super) fn band_buttons(
     id: egui::Id,
     block: &RowBlock,
     shown_rows: usize,
+    any_revealed: bool,
     request: &mut BlockRequest,
 ) {
     for (index, toggle) in band_actions(block).into_iter().enumerate() {
@@ -205,7 +217,7 @@ pub(super) fn band_buttons(
         if response.clicked() {
             *request = Some((block.key, toggle));
         }
-        response.context_menu(|ui| block_menu(ui, block, shown_rows, request));
+        response.context_menu(|ui| block_menu(ui, block, shown_rows, any_revealed, request));
     }
 }
 
