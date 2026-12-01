@@ -479,6 +479,11 @@ impl<'de> serde::Deserialize<'de> for Keybindings {
         if *refresh == [shortcut(Key::R, CTRL)] {
             *refresh = FileAction::RefreshDiff.defaults().to_vec();
         }
+        // Ctrl+W was ClearFilePaths' default before Ctrl+Shift+W.
+        let clear_paths = keybindings.keymap.shortcuts_mut(FileAction::ClearFilePaths);
+        if *clear_paths == [shortcut(Key::W, CTRL)] {
+            *clear_paths = FileAction::ClearFilePaths.defaults().to_vec();
+        }
         Ok(keybindings)
     }
 }
@@ -970,6 +975,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn clear_file_paths_takes_ctrl_shift_w_and_leaves_ctrl_w_unbound() {
+        let keymap = Keymap::<FileAction>::default();
+        assert_eq!(
+            keymap.dispatch(&[press(Key::W, CTRL_SHIFT)], false),
+            [FileAction::ClearFilePaths]
+        );
+        assert_eq!(keymap.dispatch(&[press(Key::W, CTRL)], false), []);
+    }
+
     mod migration {
         use super::*;
         use serde_json::{Value, json};
@@ -1196,6 +1211,23 @@ mod tests {
             *saved.keymap.shortcuts_mut(FileAction::RefreshDiff) = custom.clone();
             let keymap = load(serde_json::to_value(&saved).unwrap());
             assert_eq!(keymap.shortcuts(FileAction::RefreshDiff), custom);
+        }
+
+        #[test]
+        fn clear_file_paths_saved_on_its_old_ctrl_w_default_moves_to_ctrl_shift_w() {
+            let ctrl_shift_w = [shortcut(Key::W, CTRL_SHIFT)];
+            let mut saved = Keybindings::default();
+            *saved.keymap.shortcuts_mut(FileAction::ClearFilePaths) = vec![shortcut(Key::W, CTRL)];
+            let keymap = load(serde_json::to_value(&saved).unwrap());
+            assert_eq!(keymap.shortcuts(FileAction::ClearFilePaths), ctrl_shift_w);
+
+            let legacy = load(legacy_save(&[]));
+            assert_eq!(legacy.shortcuts(FileAction::ClearFilePaths), ctrl_shift_w);
+
+            let custom = vec![shortcut(Key::K, Modifiers::ALT)];
+            *saved.keymap.shortcuts_mut(FileAction::ClearFilePaths) = custom.clone();
+            let keymap = load(serde_json::to_value(&saved).unwrap());
+            assert_eq!(keymap.shortcuts(FileAction::ClearFilePaths), custom);
         }
 
         #[test]
