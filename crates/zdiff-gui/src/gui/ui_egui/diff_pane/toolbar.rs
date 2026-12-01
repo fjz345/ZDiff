@@ -65,13 +65,24 @@ pub(super) fn ignore_patterns_btn(
         })
         .show(|ui| {
             ui.label("One regex per line, matched per line. Ignores tokens a match fully covers.");
-            let picked = presets_menu(
-                ui,
-                "ignore_regex_presets",
-                REGEX_IGNORE_PRESETS,
-                presets,
-                patterns.text(),
-            );
+            let picked = ui
+                .horizontal(|ui| {
+                    let has_text = !patterns.text().is_empty();
+                    if ui
+                        .add_enabled(has_text, egui::Button::new("Clear"))
+                        .clicked()
+                    {
+                        *patterns = IgnorePatterns::default();
+                    }
+                    presets_menu(
+                        ui,
+                        "ignore_regex_presets",
+                        REGEX_IGNORE_PRESETS,
+                        presets,
+                        patterns.text(),
+                    )
+                })
+                .inner;
             if let Some(text) = picked {
                 *patterns = IgnorePatterns::new(text);
             }

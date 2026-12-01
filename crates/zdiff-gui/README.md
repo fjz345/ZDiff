@@ -31,7 +31,7 @@ GUI for the zdiff and zdiff-folder crates: file diff, folder diff and 3-way merg
     - Revert a hunk on disk, with undo/redo (refused after an external change); read-only Perforce files are offered a `p4 edit`
     - Occurrence highlight: selecting text in a row highlights its other occurrences in the visible rows, on both sides
     - Diff options (toolbar; icon or short text toggles with tooltips, the same toolbar look as the folder diff)
-        + Ignore whitespace (␣), comments (//), and regex patterns (.*, with presets); ignored regex matches are dimmed
+        + Ignore whitespace (␣), comments (//), and regex patterns (.*, with Clear and presets); ignored regex matches are dimmed
         + Ignore line endings (EOL, Alt+E): CRLF, LF and CR compare equal. EOL and BOM are drawn as bordered tags: they name markers, not text
         + Ignore file markers (BOM, Alt+M): a UTF-8 BOM at the start and the presence of a final line break
         + Highlight rows that differ (▤): switches the diff marks on/off; its dropdown picks changed scopes, lines, tokens and/or characters (lines and tokens by default)
