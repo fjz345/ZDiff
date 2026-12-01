@@ -25,7 +25,6 @@ impl PickRole {
     }
 }
 
-/// The outline is the diff's Source (left); `aim` sets its Target (right) from the selected row.
 #[derive(Debug, Clone, Default)]
 pub struct ComparePicks {
     outlines: Vec<Pick>,
@@ -217,9 +216,11 @@ pub struct PickMenu {
 pub fn pick_menu(picks: &ComparePicks, clicked_file: Option<&Pick>) -> PickMenu {
     let picked = clicked_file.is_some_and(|clicked| picks.outlines.contains(clicked));
     let open = picks.open();
-    let is_target = clicked_file.is_some() && clicked_file == picks.target.as_ref();
+    let diffs_target = clicked_file.is_some()
+        && clicked_file == picks.target.as_ref()
+        && matches!(open, Some(PickOpen::Diff(_)));
     let diff_with = match (picks.source(), clicked_file) {
-        (Some(source), Some(_)) if !picked && !is_target => Some(source.rel_path.clone()),
+        (Some(source), Some(_)) if !picked && !diffs_target => Some(source.rel_path.clone()),
         _ => None,
     };
     PickMenu {
@@ -553,15 +554,18 @@ mod tests {
         );
 
         two.aim(Some([Some("c"), None]));
-        assert_eq!(
-            pick_menu(&two, Some(&right("d"))),
-            PickMenu {
-                merge_target: true,
-                diff_with: Some("b".to_owned()),
-                pick: true,
-                clear: true,
-                ..PickMenu::default()
-            }
-        );
+        for clicked in [right("d"), left("c")] {
+            assert_eq!(
+                pick_menu(&two, Some(&clicked)),
+                PickMenu {
+                    merge_target: true,
+                    diff_with: Some("b".to_owned()),
+                    pick: true,
+                    clear: true,
+                    ..PickMenu::default()
+                },
+                "{clicked:?}"
+            );
+        }
     }
 }
