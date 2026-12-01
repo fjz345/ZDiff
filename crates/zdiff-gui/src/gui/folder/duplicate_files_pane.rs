@@ -1228,12 +1228,6 @@ impl DuplicateFilesPane {
 
             toolbar(ui, |ui| {
                 let filter = &mut *ctx.duplicates_filter;
-                toggle_button(
-                    ui,
-                    &mut filter.duplicates_only,
-                    egui::RichText::new("D").strong(),
-                    "Duplicates only: hide files without a duplicate and folders without one below",
-                );
                 ui.add_enabled_ui(!filter.diff_filter().lists_files(), |ui| {
                     toggle_button(
                         ui,
@@ -1256,6 +1250,12 @@ impl DuplicateFilesPane {
                 })
                 .response
                 .on_disabled_hover_text("Show parent folders needs Duplicates only");
+                toggle_button(
+                    ui,
+                    &mut filter.duplicates_only,
+                    egui::RichText::new("D").strong(),
+                    "Duplicates only: hide files without a duplicate and folders without one below",
+                );
                 toggle_button(
                     ui,
                     &mut filter.hash_column,

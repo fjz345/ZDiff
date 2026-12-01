@@ -201,10 +201,6 @@ impl PathDiffPane {
                 .on_disabled_hover_text(
                     "Flat has no effect while parent folders are hidden: only the matching files are listed",
                 );
-                state_filter_button(ui, &mut ctx.diff_filter.states);
-                options_menu_button(ui, "Entry states", |ui| {
-                    draw_state_settings(ui, &mut ctx.diff_filter.states, swapped)
-                });
                 ui.add_enabled_ui(ctx.diff_filter.filters(), |ui| {
                     toggle_button(
                         ui,
@@ -217,6 +213,10 @@ impl PathDiffPane {
                 .on_disabled_hover_text(
                     "Show parent folders needs a state filter other than All",
                 );
+                state_filter_button(ui, &mut ctx.diff_filter.states);
+                options_menu_button(ui, "Entry states", |ui| {
+                    draw_state_settings(ui, &mut ctx.diff_filter.states, swapped)
+                });
                 toggle_button(
                     ui,
                     ctx.likeness_bar,
