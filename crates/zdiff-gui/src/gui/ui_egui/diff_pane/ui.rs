@@ -1397,9 +1397,14 @@ impl FileDiffPane {
                                 ui.scope(|ui| {
                                     // The pane's monospace and zero row spacing are for text rows.
                                     ui.reset_style();
-                                    *ctx.open_pair_request = folder
-                                        .ui(ui, ctx.sides_swapped, *ctx.h_scroll_linked, split)
-                                        .open_pair;
+                                    let outcome = folder.ui(
+                                        ui,
+                                        ctx.sides_swapped,
+                                        *ctx.h_scroll_linked,
+                                        split,
+                                    );
+                                    *ctx.open_pair_request = outcome.open_pair;
+                                    *ctx.open_merge_request = outcome.open_merge;
                                 });
                             }
                             if let Some(sides) = side_viewers.as_mut() {

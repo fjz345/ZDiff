@@ -57,6 +57,7 @@ use crate::folder::{
     tree_sort::TreeSort,
     tree_tolerance::Tolerance,
 };
+use crate::ui_egui::merge_pane::MergeRequest;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct FolderState {
@@ -126,6 +127,8 @@ pub struct FolderState {
     compare_picks: ComparePicks,
     #[serde(default)]
     keep_file_pairs: bool,
+    #[serde(default)]
+    three_way_picks: bool,
     #[serde(skip)]
     built_rows_cache: LruCache<BuiltRowsKey, Vec<VisibleRowTwoFolderDiff>>,
     #[serde(skip)]
@@ -321,6 +324,16 @@ impl FolderState {
         pair
     }
 
+    // In this window even with the open-in-new-window option: a new window only takes a pair.
+    fn take_open_merge(&mut self) -> Option<MergeRequest> {
+        let message = self.tool_message.as_mut()?;
+        let request = message.open_merge.take()?;
+        if *message == ToolMessage::default() {
+            self.tool_message = None;
+        }
+        Some(request)
+    }
+
     fn export_folder_diff(&mut self) {
         let Some(rows) = self.two_folder_diff_visible_rows.as_deref() else {
             self.tool_message = Some(ToolMessage {
@@ -490,7 +503,7 @@ impl FolderState {
         }
     }
 
-    fn ui_status_rows_bottom_up(&mut self, ui: &mut egui::Ui, swapped: bool) -> bool {
+    fn ui_status_rows_bottom_up(&mut self, ui: &mut egui::Ui) -> bool {
         let working = self.file_system_1_scan.is_scanning()
             || self.file_system_2_scan.is_scanning()
             || self.tree_compare.is_comparing();
@@ -499,7 +512,7 @@ impl FolderState {
             self.file_system_model_1_view.is_some() || self.file_system_model_2_view.is_some();
         if working {
             ui_tool_message(ui, self.tool_message.as_ref());
-            ui_compare_picks(ui, &self.compare_picks, swapped, diff_key.as_deref());
+            ui_compare_picks(ui, &self.compare_picks, diff_key.as_deref());
             ui_compare_progress(ui, &mut self.tree_compare);
             ui_scan_progress(ui, Side::Folder2, &mut self.file_system_2_scan);
             ui_scan_progress(ui, Side::Folder1, &mut self.file_system_1_scan);
@@ -517,7 +530,7 @@ impl FolderState {
                 .as_ref()
                 .and(self.row_counts.as_ref().map(|(_, counts)| counts));
             ui_tool_message(ui, self.tool_message.as_ref());
-            ui_compare_picks(ui, &self.compare_picks, swapped, diff_key.as_deref());
+            ui_compare_picks(ui, &self.compare_picks, diff_key.as_deref());
             ui_status_summary(
                 ui,
                 row_counts,
@@ -948,6 +961,7 @@ fn discard_stale_rows(stale: bool, last_discard_frame: &mut Option<u64>, frame: 
 #[derive(Debug, Default, PartialEq)]
 pub struct FolderOutcome {
     pub open_pair: Option<[UniversalPath; 2]>,
+    pub open_merge: Option<MergeRequest>,
 }
 
 pub fn on_exit() {
@@ -986,8 +1000,11 @@ impl FolderView {
     ) -> FolderOutcome {
         let frame_start = Instant::now();
         let Self { state, panes } = self;
+        // The picks are not saved, so this also restores the mode after a restart.
+        state.compare_picks.set_three_way(state.three_way_picks);
         panes.ui(ui, state, swapped, h_scroll_linked, split);
         let open_pair = state.take_open_pair();
+        let open_merge = state.take_open_merge();
         // The panes drew the old rows under the new flags; the next pass rebuilds
         // them before drawing, and only that pass is painted.
         if discard_stale_rows(
@@ -1001,7 +1018,10 @@ impl FolderView {
         if frame_time > LONG_FRAME {
             log::warn!("UI frame took {} ms", frame_time.as_millis());
         }
-        FolderOutcome { open_pair }
+        FolderOutcome {
+            open_pair,
+            open_merge,
+        }
     }
 
     pub fn title_counts(&self) -> String {
@@ -1074,6 +1094,10 @@ impl FolderView {
 
     pub fn keep_file_pairs_mut(&mut self) -> &mut bool {
         &mut self.state.keep_file_pairs
+    }
+
+    pub fn three_way_picks_mut(&mut self) -> &mut bool {
+        &mut self.state.three_way_picks
     }
 
     pub fn side_error(&self, side: Side) -> Option<&str> {
@@ -1322,7 +1346,7 @@ impl FolderPanes {
         }
         ui.with_layout(Layout::bottom_up(egui::Align::Min), |ui| {
             let timed = frame_stats::scope("Status line");
-            if app_ctx.ui_status_rows_bottom_up(ui, swapped) {
+            if app_ctx.ui_status_rows_bottom_up(ui) {
                 ui.separator();
             }
             drop(timed);
@@ -1783,6 +1807,33 @@ mod tests {
 
         assert!(!restored.keep_file_pairs);
         assert!(!FolderState::default().keep_file_pairs);
+    }
+
+    #[test]
+    fn the_three_way_picks_option_survives_a_restart() {
+        let state = FolderState {
+            three_way_picks: true,
+            ..FolderState::default()
+        };
+
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: FolderState = serde_json::from_str(&json).unwrap();
+
+        assert!(restored.three_way_picks);
+    }
+
+    #[test]
+    fn a_state_saved_before_the_three_way_picks_option_allows_one_outline() {
+        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
+        json.as_object_mut()
+            .unwrap()
+            .remove("three_way_picks")
+            .unwrap();
+
+        let restored: FolderState = serde_json::from_value(json).unwrap();
+
+        assert!(!restored.three_way_picks);
+        assert!(!FolderState::default().three_way_picks);
     }
 
     #[test]

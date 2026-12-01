@@ -156,8 +156,59 @@ pub(crate) fn picked_file<'a>(
     model.get_node(id)?.is_file().then_some((view, id))
 }
 
+pub(crate) fn open_picks(
+    views: [Option<&FileSystemView>; 2],
+    open: &PickOpen,
+    config: &DiffToolConfig,
+) -> Option<ToolMessage> {
+    match open {
+        PickOpen::Diff(pair) => open_picked_diff(views, pair, config),
+        PickOpen::Merge(trio) => Some(match picked_merge(views, trio) {
+            Ok(request) => ToolMessage {
+                open_merge: Some(request),
+                ..ToolMessage::default()
+            },
+            Err(err) => {
+                let error = format!("merging failed: {err}");
+                log::error!("{error}");
+                ToolMessage {
+                    error: Some(error),
+                    ..ToolMessage::default()
+                }
+            }
+        }),
+    }
+}
+
+// Always the in-app merge view: the external tool settings only describe diffs.
+fn picked_merge(
+    views: [Option<&FileSystemView>; 2],
+    [base, source, target]: &[Pick; 3],
+) -> Result<MergeRequest, String> {
+    let path = |pick: &Pick| {
+        let (view, id) = picked_file(views, pick)
+            .ok_or_else(|| format!("{} is no longer there", pick.rel_path))?;
+        let model = &view.file_system;
+        in_app_path((model.content().clone(), model.path(id)))
+            .map_err(|err| format!("{}: {err}", pick.rel_path))
+    };
+    let output = path(target)?;
+    merge_pane::check_output(&output).map_err(|_| {
+        format!(
+            "the Target {} is the merge output, so it must be a file on disk",
+            target.rel_path
+        )
+    })?;
+    Ok(MergeRequest {
+        base: Some(path(base)?),
+        theirs: path(source)?,
+        yours: output.clone(),
+        output,
+    })
+}
+
 // Opened as a manually paired row, whose two files may be in one view.
-pub(crate) fn open_picked_diff(
+fn open_picked_diff(
     views: [Option<&FileSystemView>; 2],
     pair: &[Pick; 2],
     config: &DiffToolConfig,
@@ -189,6 +240,17 @@ pub(crate) fn open_picked_diff(
         manually_paired_with: Some(pair[1].rel_path.clone()),
     };
     on_row_item_clicked(Some(left_view), Some(right_view), &entry, config)
+}
+
+pub(crate) fn row_files<'a>(
+    views: [Option<&FileSystemView>; 2],
+    entry: &'a VisibleRowTwoFolderDiff,
+) -> [Option<&'a str>; 2] {
+    let ids = [entry.diff_state.first(), entry.diff_state.second()];
+    [0, 1].map(|side| {
+        let is_file = side_node(views[side], ids[side]).is_some_and(FsNode::is_file);
+        is_file.then(|| entry.side_rel_path(side))
+    })
 }
 
 pub(crate) fn left_else_right(entry: &VisibleRowTwoFolderDiff) -> usize {
@@ -826,9 +888,9 @@ pub(super) fn render_side_cell(
     };
     if let (Some(picks), Some(label)) = (picks, &label)
         && is_file
-        && let Some(position) = picks.diff_position(menu_side, side_rel_path)
+        && let Some(role) = picks.role(menu_side, side_rel_path)
     {
-        paint_pick_badge(ui, label.rect, position);
+        paint_role_pill(ui, label.rect, role);
     }
 
     if label.is_some() && cell.double_clicked() && !picking {
@@ -931,7 +993,9 @@ pub(crate) fn row_context_menu(
                 rel_path: side_rel_path.to_owned(),
             });
             let picks_menu = picks.map(|picks| pick_menu(picks, clicked_file.as_ref()));
-            let key_opens_diff = picks_menu.as_ref().is_none_or(|menu| !menu.diff_picked);
+            let key_opens_diff = picks_menu
+                .as_ref()
+                .is_none_or(|menu| !menu.diff_target && !menu.merge_target);
             let keys = RowMenuKeys {
                 keymap: open_keys,
                 opens_diff: key_opens_diff,
@@ -987,13 +1051,27 @@ pub(crate) fn paint_pick_outline(painter: &egui::Painter, cell: egui::Rect) {
     painter.extend(egui::Shape::dashed_line(&corners, stroke, 4.0, 3.0));
 }
 
-fn paint_pick_badge(ui: &egui::Ui, name: egui::Rect, diff_position: usize) {
+fn paint_role_pill(ui: &egui::Ui, name: egui::Rect, role: PickRole) {
+    let fill = match role {
+        PickRole::Base | PickRole::Source => role_color(ui.ctx(), FolderRole::PickOutline),
+        // The selected row is filled with selection.bg_fill, which would hide the pill.
+        PickRole::Target => ui.visuals().selection.stroke.color,
+    };
+    let text_color = if fill.intensity() > 0.5 {
+        egui::Color32::BLACK
+    } else {
+        egui::Color32::WHITE
+    };
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let color = role_color(ui.ctx(), FolderRole::PickOutline);
-    let at = egui::pos2(name.right() + ui.spacing().item_spacing.x, name.center().y);
-    let text = (diff_position + 1).to_string();
-    ui.painter()
-        .text(at, egui::Align2::LEFT_CENTER, text, font, color);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(role.name().to_owned(), font, text_color);
+    let padding = egui::vec2(4.0, 1.0);
+    let size = galley.size() + 2.0 * padding;
+    let left = name.right() + ui.spacing().item_spacing.x;
+    let rect = egui::Rect::from_min_size(egui::pos2(left, name.center().y - 0.5 * size.y), size);
+    ui.painter().rect_filled(rect, 0.5 * size.y, fill);
+    ui.painter().galley(rect.min + padding, galley, text_color);
 }
 
 const MANUAL_PAIR_GLYPH: &str = "🔗";

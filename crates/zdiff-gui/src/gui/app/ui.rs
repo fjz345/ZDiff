@@ -375,6 +375,7 @@ impl ZApp {
                     revert_request: &mut None,
                     block_toggle_request: &mut block_toggle_request,
                     open_pair_request: &mut open_pair_request,
+                    open_merge_request: &mut None,
                     header_source_refusal: header_source_check.refusal(),
                     header_source_request: &mut false,
                     scope_breadcrumb: *scope_breadcrumb,
@@ -463,6 +464,9 @@ impl ZApp {
                 if closing == Closing::App && !close_requested {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+            }
+            if let Some(request) = behavior.ctx_file_diff.open_merge_request.take() {
+                self.merge = Some(MergeView::new(request, *myers_diff_algorithm));
             }
 
             // TODO: Remove clones
