@@ -763,7 +763,11 @@ pub(super) fn render_side_cell(
         && is_file
         && picks.is_picked(menu_side, side_rel_path)
     {
-        paint_pick_outline(ui.painter(), cell_rect);
+        // Names and Details dates run flush to the clip, so the outline goes in the gap outside it.
+        let outside = egui::vec2(PICK_OUTLINE_GAP, 0.0);
+        let mut painter = ui.painter().clone();
+        painter.set_clip_rect(clip.expand2(outside));
+        paint_pick_outline(&painter, cell_rect.expand2(outside));
     }
     if picking {
         // A quick second Ctrl+Click is a double-click, which would select a word of the name.
@@ -964,6 +968,8 @@ pub(crate) fn row_context_menu(
     }
     chosen
 }
+
+const PICK_OUTLINE_GAP: f32 = 3.0;
 
 pub(crate) fn paint_pick_outline(painter: &egui::Painter, cell: egui::Rect) {
     use egui::emath::GuiRounding as _;
