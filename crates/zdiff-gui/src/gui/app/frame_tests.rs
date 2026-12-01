@@ -1248,22 +1248,29 @@ fn a_txt_pair_dirs() -> [TempDir; 2] {
 }
 
 #[test]
-fn double_clicking_a_file_name_opens_that_file_or_with_the_option_off_the_diff() {
+fn double_clicking_a_file_name_opens_the_diff_or_a_one_sided_file_alone_unless_the_option_is_off() {
     let dirs = a_txt_pair_dirs();
-    let pair = sides_at(&dirs, "a.txt");
+    let only_right = dirs[1].path().join(FOLDER_NAMES[1]);
     for double_click_opens_file in [true, false] {
-        let (ctx, mut app) = shown_folder_app(&dirs);
-        app.folder.open_file_settings_mut().double_click_opens_file = double_click_opens_file;
-        let name = right_side_name(&ctx, &mut app, "a.txt");
-
-        click_at(&ctx, &mut app, name, egui::PointerButton::Primary, 2);
-
-        let expected = if double_click_opens_file {
-            [UniversalPath::default(), pair[1].clone()]
-        } else {
-            pair.clone()
+        let double_click = |at: fn(&egui::Context, &mut ZApp, &str) -> egui::Pos2, name| {
+            let (ctx, mut app) = shown_folder_app(&dirs);
+            app.folder.open_file_settings_mut().double_click_opens_file = double_click_opens_file;
+            let folders = sides(&mut app);
+            let pos = at(&ctx, &mut app, name);
+            click_at(&ctx, &mut app, pos, egui::PointerButton::Primary, 2);
+            (folders, sides(&mut app))
         };
-        assert_eq!(sides(&mut app), expected, "{double_click_opens_file}");
+
+        let (_, opened) = double_click(right_side_name, "a.txt");
+        assert_eq!(opened, sides_at(&dirs, "a.txt"), "{double_click_opens_file}");
+
+        let (folders, opened) = double_click(painted_at, FOLDER_NAMES[1]);
+        let expected = if double_click_opens_file {
+            [UniversalPath::default(), UniversalPath::Local(only_right.clone())]
+        } else {
+            folders
+        };
+        assert_eq!(opened, expected, "{double_click_opens_file}");
     }
 }
 

@@ -677,8 +677,9 @@ pub(super) fn render_side_cell(
     }
     let open_diff = || on_row_item_clicked(views[0], views[1], entry, diff_tool_config);
     let open_this_file = || open_row_file(views, entry, side, open_file);
+    let one_sided = ids.contains(&None);
     let double_click_open = || {
-        if open_file.double_click_opens_file {
+        if one_sided && open_file.double_click_opens_file {
             open_this_file()
         } else {
             open_diff()
