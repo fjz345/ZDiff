@@ -1361,14 +1361,13 @@ fn a_marked_file_paired_from_across_stays_one_row_through_a_diff_and_back_until_
 }
 
 #[test]
-fn a_file_paired_from_its_folders_candidates_draws_its_find_matches_on_the_left_only() {
+fn a_paired_file_draws_its_find_matches_on_the_left_only() {
     let dirs = renamed_pair_dirs();
     let (ctx, mut app) = shown_folder_app(&dirs);
     let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
 
-    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Pair With");
-    let candidate = painted_at(&ctx, &mut app, "b.txt");
-    click_at(&ctx, &mut app, candidate, egui::PointerButton::Primary, 1);
+    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Mark for Pairing");
+    row_menu_item(&ctx, &mut app, "b.txt", "Pair With renamed_long_name.txt");
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
 
     frame_texts(&ctx, &mut app, ctrl_f());
