@@ -3,29 +3,38 @@ use super::*;
 pub(in crate::ui_egui) struct BlockBand<'a> {
     pub(in crate::ui_egui) block: &'a RowBlock,
     pub(in crate::ui_egui) shown_rows: usize,
-    pub(in crate::ui_egui) links: bool,
+    pub(in crate::ui_egui) any_revealed: bool,
     pub(in crate::ui_egui) hovered: bool,
     pub(in crate::ui_egui) request: &'a mut BlockRequest,
 }
 
 type BlockRequest = Option<(usize, BlockToggle)>;
 
-const LINK_GAP: f32 = 12.0;
+const BUTTON_GAP: f32 = 6.0;
+const BUTTON_PADDING: egui::Vec2 = egui::vec2(5.0, 1.0);
 const BAND_TEXT: egui::Color32 = egui::Color32::from_gray(130);
+
+fn offered<const N: usize>(
+    actions: [(bool, BlockToggle); N],
+) -> impl Iterator<Item = BlockToggle> {
+    actions
+        .into_iter()
+        .filter_map(|(offered, toggle)| offered.then_some(toggle))
+}
 
 pub(super) fn block_actions(block: &RowBlock, shown_rows: usize) -> Vec<BlockToggle> {
     let [down, up] = block.steps(shown_rows);
-    // Once rows are revealed, expanding to scope is done or adds nothing.
-    let fully_collapsed = !block.expanded() && block.rows.len() == 1;
-    [
-        (down, BlockToggle::ExpandDown),
-        (up, BlockToggle::ExpandUp),
-        (fully_collapsed, BlockToggle::ExpandToScope),
+    offered([(down, BlockToggle::ExpandDown), (up, BlockToggle::ExpandUp)])
+        .chain(band_actions(block))
+        .collect()
+}
+
+fn band_actions(block: &RowBlock) -> Vec<BlockToggle> {
+    offered([
+        (!block.expanded(), BlockToggle::ExpandToScope),
         (!block.expanded(), BlockToggle::Expand),
-        (!fully_collapsed, BlockToggle::Collapse),
-    ]
-    .into_iter()
-    .filter_map(|(offered, toggle)| offered.then_some(toggle))
+        (block.revealed(), BlockToggle::Collapse),
+    ])
     .collect()
 }
 
@@ -40,19 +49,24 @@ pub(super) fn block_action_text(toggle: BlockToggle, block: &RowBlock) -> (Strin
             format!("Show the last {EXPAND_STEP} hidden lines above the change below"),
         ),
         BlockToggle::ExpandToScope => (
-            "{ scope".to_owned(),
-            "Expand up to the line opening the scope of the change below".to_owned(),
+            "Scope".to_owned(),
+            "Expand up to the signature of the scope the change below is in; again for each outer scope"
+                .to_owned(),
         ),
         BlockToggle::Expand => (
-            "all".to_owned(),
+            "All".to_owned(),
             format!("Expand all {}", hidden_lines_label(block.hidden)),
         ),
         BlockToggle::Collapse => (
-            "collapse".to_owned(),
+            "Collapse".to_owned(),
             match block.total() {
                 1 => "Collapse 1 line".to_owned(),
                 lines => format!("Collapse {lines} lines"),
             },
+        ),
+        BlockToggle::CollapseAll => (
+            "Collapse All".to_owned(),
+            "Hide again every line shown in any collapsed block of this diff".to_owned(),
         ),
     }
 }
@@ -74,9 +88,14 @@ pub(super) fn block_menu(
     ui: &mut egui::Ui,
     block: &RowBlock,
     shown_rows: usize,
+    any_revealed: bool,
     request: &mut BlockRequest,
 ) {
-    for toggle in block_actions(block, shown_rows) {
+    let collapse_all = any_revealed.then_some(BlockToggle::CollapseAll);
+    for toggle in block_actions(block, shown_rows).into_iter().chain(collapse_all) {
+        if toggle == BlockToggle::CollapseAll {
+            ui.separator();
+        }
         let hover = block_action_text(toggle, block).1;
         if ui
             .button(block_menu_label(toggle, block))
@@ -100,6 +119,7 @@ fn block_menu_label(toggle: BlockToggle, block: &RowBlock) -> String {
         BlockToggle::ExpandToScope => "Expand to Scope".to_owned(),
         BlockToggle::Expand => format!("Expand All {}", lines(block.hidden)),
         BlockToggle::Collapse => format!("Collapse {}", lines(block.total())),
+        BlockToggle::CollapseAll => FileAction::CollapseAllExpanded.label().to_owned(),
     }
 }
 
@@ -145,6 +165,7 @@ pub(super) fn band_hit(
     id: egui::Id,
     block: &RowBlock,
     shown_rows: usize,
+    any_revealed: bool,
     request: &mut BlockRequest,
 ) {
     let response = ui
@@ -157,36 +178,64 @@ pub(super) fn band_hit(
     if response.clicked() {
         *request = Some((block.key, BlockToggle::Expand));
     }
-    response.context_menu(|ui| block_menu(ui, block, shown_rows, request));
+    response.context_menu(|ui| block_menu(ui, block, shown_rows, any_revealed, request));
 }
 
-pub(super) fn band_links(
+fn band_button_width(galley: &egui::Galley) -> f32 {
+    galley.size().x + 2.0 * BUTTON_PADDING.x
+}
+
+pub(super) fn band_buttons(
     ui: &mut egui::Ui,
+    id: egui::Id,
     block: &RowBlock,
     shown_rows: usize,
+    any_revealed: bool,
     request: &mut BlockRequest,
 ) {
-    for toggle in block_actions(block, shown_rows) {
+    for (index, toggle) in band_actions(block).into_iter().enumerate() {
         let (text, hover) = block_action_text(toggle, block);
-        ui.add_space(LINK_GAP);
+        ui.add_space(BUTTON_GAP);
         let galley = band_galley(ui, text);
-        let (_, response) = ui.allocate_exact_size(galley.size(), egui::Sense::click());
-        let response = band_button(ui, response, galley, hover);
+        let height = (galley.size().y + 2.0 * BUTTON_PADDING.y).min(ui.available_height());
+        let (_, rect) = ui.allocate_space(egui::vec2(band_button_width(&galley), height));
+        let response = ui.interact(rect, id.with(index), egui::Sense::click());
+        let visuals = ui.style().interact(&response);
+        ui.painter().rect(
+            rect,
+            visuals.corner_radius,
+            visuals.weak_bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        let text_pos = rect.center() - galley.size() / 2.0;
+        ui.painter()
+            .galley_with_override_text_color(text_pos, galley, visuals.text_color());
+        let response = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(hover);
         if response.clicked() {
             *request = Some((block.key, toggle));
         }
-        response.context_menu(|ui| block_menu(ui, block, shown_rows, request));
+        response.context_menu(|ui| block_menu(ui, block, shown_rows, any_revealed, request));
     }
 }
 
-pub(super) fn band_links_width(ui: &egui::Ui, block: &RowBlock, shown_rows: usize) -> f32 {
-    block_actions(block, shown_rows)
+pub(super) fn band_buttons_width(ui: &egui::Ui, block: &RowBlock) -> f32 {
+    band_actions(block)
         .into_iter()
-        .map(|toggle| LINK_GAP + band_galley(ui, block_action_text(toggle, block).0).size().x)
+        .map(|toggle| {
+            BUTTON_GAP + band_button_width(&band_galley(ui, block_action_text(toggle, block).0))
+        })
         .sum()
 }
 
-pub(super) fn collapse_chevron(ui: &mut egui::Ui, block: &RowBlock, request: &mut BlockRequest) {
+pub(super) fn collapse_chevron(
+    ui: &mut egui::Ui,
+    side: ActiveSide,
+    block: &RowBlock,
+    request: &mut BlockRequest,
+) {
     let cell = unscrolled_cell(ui);
     let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
     let galley = band_galley(ui, "⏶");
@@ -199,7 +248,7 @@ pub(super) fn collapse_chevron(ui: &mut egui::Ui, block: &RowBlock, request: &mu
     );
     let response = ui.interact(
         rect,
-        egui::Id::new(("collapse_chevron", block.key)),
+        egui::Id::new(("collapse_chevron", block.key, side as usize)),
         egui::Sense::click(),
     );
     let hover = block_action_text(BlockToggle::Collapse, block).1;
@@ -231,14 +280,33 @@ mod tests {
         );
         assert_eq!(
             actions(block(4..25, 20, EXPAND_STEP + 1)),
-            [ExpandDown, ExpandUp, Expand, Collapse]
+            [ExpandDown, ExpandUp, ExpandToScope, Expand, Collapse]
         );
         assert_eq!(
             actions(block(4..5, 0, EXPAND_STEP)),
             [ExpandToScope, Expand]
         );
-        assert_eq!(actions(block(4..25, 20, EXPAND_STEP)), [Expand, Collapse]);
+        assert_eq!(
+            actions(block(4..25, 20, EXPAND_STEP)),
+            [ExpandToScope, Expand, Collapse]
+        );
         assert_eq!(actions(block(4..44, 0, 0)), [Collapse]);
+    }
+
+    #[test]
+    fn the_band_shows_scope_and_all_and_collapse_once_part_of_the_block_is_revealed() {
+        let buttons = |block: RowBlock| super::band_actions(&block);
+
+        assert_eq!(buttons(block(4..5, 0, 57)), [ExpandToScope, Expand]);
+        assert_eq!(
+            buttons(block(4..25, 20, 37)),
+            [ExpandToScope, Expand, Collapse]
+        );
+        assert_eq!(
+            buttons(block(4..30, 0, 37)),
+            [ExpandToScope, Expand, Collapse]
+        );
+        assert_eq!(buttons(block(4..61, 0, 0)), [Collapse]);
     }
 
     #[test]

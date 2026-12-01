@@ -886,12 +886,8 @@ impl FileDiffPane {
                                             .and_then(|d| block_with_buttons_at(&d.row_blocks, row))
                                     };
                                     let shown_rows = diff_rows.map_or(0, |rows| rows.len());
+                                    let any_revealed = ctx.diff_ctx.is_some_and(|d| d.row_blocks.iter().any(RowBlock::revealed));
                                     let table_x = area.x_range();
-                                    let links_column = if unified.is_some() || has_file[shown[0]] {
-                                        SplitColumn::Left
-                                    } else {
-                                        SplitColumn::Right
-                                    };
                                     let block_header_scopes = scope_diff
                                         .filter(|_| ctx.scope_block_headers)
                                         .map(|d| {
@@ -902,7 +898,6 @@ impl FileDiffPane {
                                             (d, scopes)
                                         });
                                     let cell = |row_index: usize, column: SplitColumn, ui: &mut egui::Ui| {
-                                            let links = column == links_column;
                                             let column = if unified.is_some() { column } else { data_column(column) };
                                             if let Some(hex_view) = &ctx.hex_view {
                                                 hex::cell(ui, hex_view, row_index, column);
@@ -934,7 +929,7 @@ impl FileDiffPane {
                                                     let band = block.filter(|block| !block.expanded()).map(|block| BlockBand {
                                                         block,
                                                         shown_rows,
-                                                        links: true,
+                                                        any_revealed,
                                                         hovered: row_hovered(ui, table_x),
                                                         request: &mut *ctx.block_toggle_request,
                                                     });
@@ -979,7 +974,7 @@ impl FileDiffPane {
                                                     {
                                                         hit.context_menu(|ui| {
                                                             if let Some(block) = expanded_block {
-                                                                block_menu(ui, block, shown_rows, &mut *ctx.block_toggle_request);
+                                                                block_menu(ui, block, shown_rows, any_revealed, &mut *ctx.block_toggle_request);
                                                             }
                                                             if let Some((diff_ctx, at)) = menu_at {
                                                                 if expanded_block.is_some() {
@@ -1005,7 +1000,7 @@ impl FileDiffPane {
                                                     if let Some(block) = expanded_block
                                                         && row_hovered(ui, table_x)
                                                     {
-                                                        collapse_chevron(ui, block, &mut *ctx.block_toggle_request);
+                                                        collapse_chevron(ui, u.side, block, &mut *ctx.block_toggle_request);
                                                     }
                                                 }
                                                 return;
@@ -1054,7 +1049,7 @@ impl FileDiffPane {
                                                     let band = block.filter(|block| !block.expanded()).map(|block| BlockBand {
                                                         block,
                                                         shown_rows,
-                                                        links,
+                                                        any_revealed,
                                                         hovered: row_hovered(ui, table_x),
                                                         request: &mut *ctx.block_toggle_request,
                                                     });
@@ -1098,7 +1093,7 @@ impl FileDiffPane {
                                                         && !block.expanded()
                                                     {
                                                         let chain = block_scopes(scopes, &d.diff_rows, &d.precomputed_diffs, block.rows.end, side_index);
-                                                        let label_right = collapsed_label_right(ui, row_rect.left(), gutter, block, links.then_some(shown_rows));
+                                                        let label_right = collapsed_label_right(ui, row_rect.left(), gutter, block);
                                                         let crumbs = row_rect.with_min_x(label_right + 2.0 * ui.spacing().item_spacing.x);
                                                         let id = scope_bar_id.with(("block", side_index, block.key));
                                                         let clicked = show_crumbs(ui, ui.painter(), id, crumbs, &chain, &file.contents, &mono_font);
@@ -1112,7 +1107,7 @@ impl FileDiffPane {
                                                     {
                                                         hit.context_menu(|ui| {
                                                             if let Some(block) = expanded_block {
-                                                                block_menu(ui, block, shown_rows, &mut *ctx.block_toggle_request);
+                                                                block_menu(ui, block, shown_rows, any_revealed, &mut *ctx.block_toggle_request);
                                                             }
                                                             if let Some((diff_ctx, at)) = menu_at {
                                                                 if expanded_block.is_some() {
@@ -1141,11 +1136,10 @@ impl FileDiffPane {
                                                             paint_trace_gutter(&cell_ui, trace, side, content, gutter.width());
                                                         }
                                                     }
-                                                    if links
-                                                        && let Some(block) = expanded_block
+                                                    if let Some(block) = expanded_block
                                                         && row_hovered(ui, table_x)
                                                     {
-                                                        collapse_chevron(ui, block, &mut *ctx.block_toggle_request);
+                                                        collapse_chevron(ui, side, block, &mut *ctx.block_toggle_request);
                                                     }
                                                 }
 
@@ -1158,14 +1152,20 @@ impl FileDiffPane {
                                                         revert::hunk_starting_at(&d.precomputed_diffs, row_index)
                                                             .map(|hunk| (d, hunk))
                                                     });
-                                                    let mut revert_button = |ui: &mut egui::Ui, slot: egui::Rect, target: RevertTarget, label: &str| {
+                                                    let mut revert_button = |ui: &mut egui::Ui, slot: egui::Rect, target: RevertTarget, rightward: bool| {
                                                         let Some((diff_ctx, hunk)) = hunk else {
                                                             return;
                                                         };
+                                                        if revert::check_revert(diff_ctx, target, &temp_root).is_err() {
+                                                            return;
+                                                        }
                                                         let (_, hover) = revert_texts(target);
-                                                        if revert::check_revert(diff_ctx, target, &temp_root).is_ok()
-                                                            && ui.put(slot, egui::Button::new(label)).on_hover_text(hover).clicked()
-                                                        {
+                                                        let response = ui.put(slot, egui::Button::new("")).on_hover_text(hover);
+                                                        let stroke = egui::Stroke::new(1.5, ui.style().interact(&response).fg_stroke.color);
+                                                        let (shaft, head) = revert_arrow(response.rect, rightward);
+                                                        ui.painter().line_segment(shaft, stroke);
+                                                        ui.painter().add(egui::Shape::line(head.to_vec(), stroke));
+                                                        if response.clicked() {
                                                             *ctx.revert_request = Some(RevertRequest { hunk, target });
                                                         }
                                                     };
@@ -1174,11 +1174,11 @@ impl FileDiffPane {
                                                             paint_band_hover(ui, ui.max_rect());
                                                         }
                                                         let id = egui::Id::new(("block_band", block.key, "center"));
-                                                        band_hit(ui, id, block, shown_rows, &mut *ctx.block_toggle_request);
+                                                        band_hit(ui, id, block, shown_rows, any_revealed, &mut *ctx.block_toggle_request);
                                                     }
                                                     let [left_target, right_target] =
                                                         shown.map(|side| [RevertTarget::Left, RevertTarget::Right][side]);
-                                                    revert_button(ui, left_slot, left_target, "<");
+                                                    revert_button(ui, left_slot, left_target, false);
                                                     if let Some((symbol, color)) =
                                                         row_symbol(diff_row, symbol_colors).filter(|_| marks.any())
                                                     {
@@ -1188,7 +1188,7 @@ impl FileDiffPane {
                                                                 .selectable(false),
                                                         );
                                                     }
-                                                    revert_button(ui, right_slot, right_target, ">");
+                                                    revert_button(ui, right_slot, right_target, true);
                                                 }
                                                 }
                                             }

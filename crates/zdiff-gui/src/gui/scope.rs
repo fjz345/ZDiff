@@ -33,6 +33,40 @@ pub fn scope_opening<S: AsRef<str>>(hidden: &[S], below: &[S]) -> Option<usize> 
         .find(|&i| opens_scope(hidden[i].as_ref()))
 }
 
+pub fn signature_start<S: AsRef<str>>(lines: &[S], opening: usize) -> usize {
+    let line = |i: usize| lines[i].as_ref();
+    let indent = |i: usize| line(i).len() - line(i).trim_start().len();
+    let mut start = opening;
+    if start > 0 && line(start).trim_start().starts_with('{') {
+        start -= 1;
+        // Allman signatures continue on lines indented deeper than the `{`, like an initializer list.
+        while start > 0 && indent(start) > indent(opening) {
+            start -= 1;
+        }
+    }
+    let parens = |i: usize| {
+        line(i).chars().fold(0isize, |net, c| match c {
+            '(' => net + 1,
+            ')' => net - 1,
+            _ => net,
+        })
+    };
+    let mut net: isize = (start..=opening).map(parens).sum();
+    let mut list_start = start;
+    while net < 0 && list_start > 0 {
+        list_start -= 1;
+        net += parens(list_start);
+    }
+    if net >= 0 {
+        start = list_start;
+    }
+    const ATTRIBUTES: [&str; 4] = ["#[", "///", "@", "["];
+    while start > 0 && ATTRIBUTES.iter().any(|a| line(start - 1).trim_start().starts_with(a)) {
+        start -= 1;
+    }
+    start
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +151,53 @@ mod tests {
 
         let hidden = ["fn f() {", "    // }", "    a();"];
         assert_eq!(scope_opening(&hidden, &["b();"]), None);
+    }
+
+    #[test]
+    fn a_k_and_r_signature_starts_on_the_opening_line() {
+        let lines = ["}", "", "fn f() {", "    a();"];
+        assert_eq!(signature_start(&lines, 2), 2);
+    }
+
+    #[test]
+    fn a_parameter_list_spanning_lines_starts_at_its_first_line() {
+        let lines = ["", "    fn f(", "        a: u32,", "    ) -> Result<(), E> {"];
+        assert_eq!(signature_start(&lines, 3), 1);
+    }
+
+    #[test]
+    fn an_allman_brace_starts_on_the_line_above() {
+        let lines = ["    a();", "    if (b)", "    {"];
+        assert_eq!(signature_start(&lines, 2), 1);
+    }
+
+    #[test]
+    fn an_allman_signature_continued_on_deeper_lines_starts_at_its_first_line() {
+        let lines = ["}", "Foo::Foo()", "    : Super()", "{"];
+        assert_eq!(signature_start(&lines, 3), 1);
+
+        let lines = ["}", "void f(int a,", "       int b)", "{"];
+        assert_eq!(signature_start(&lines, 3), 1);
+    }
+
+    #[test]
+    fn attribute_and_doc_lines_above_the_signature_are_included() {
+        let lines = ["}", "/// Docs.", "#[inline]", "fn f(", ") {"];
+        assert_eq!(signature_start(&lines, 4), 1);
+
+        let lines = ["}", "    [Test]", "    void F()", "    {"];
+        assert_eq!(signature_start(&lines, 3), 1);
+    }
+
+    #[test]
+    fn unbalanced_closing_parens_keep_the_opening_line() {
+        let lines = ["a", "b", "    x) {"];
+        assert_eq!(signature_start(&lines, 2), 2);
+    }
+
+    #[test]
+    fn an_opening_on_the_first_line_starts_there() {
+        assert_eq!(signature_start(&["{", "a"], 0), 0);
+        assert_eq!(signature_start(&["fn f() {"], 0), 0);
     }
 }

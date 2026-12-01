@@ -72,6 +72,7 @@ pub enum FileAction {
     DiffOnly,
     FewerContextRows,
     MoreContextRows,
+    CollapseAllExpanded,
     ToggleAllOptions,
     SaveMerge,
     NextFrame,
@@ -118,6 +119,7 @@ impl Action for FileAction {
             Self::DiffOnly,
             Self::FewerContextRows,
             Self::MoreContextRows,
+            Self::CollapseAllExpanded,
             Self::ToggleAllOptions,
             Self::SaveMerge,
             Self::NextFrame,
@@ -164,6 +166,7 @@ impl Action for FileAction {
             Self::DiffOnly => "diff_only",
             Self::FewerContextRows => "diff_only_fewer_context_rows",
             Self::MoreContextRows => "diff_only_more_context_rows",
+            Self::CollapseAllExpanded => "collapse_all_expanded",
             Self::ToggleAllOptions => "toggle_all_options",
             Self::SaveMerge => "save_merge",
             Self::NextFrame => "next_frame",
@@ -210,6 +213,7 @@ impl Action for FileAction {
             Self::DiffOnly => "Diff Only",
             Self::FewerContextRows => "Diff Only: Fewer Context Rows",
             Self::MoreContextRows => "Diff Only: More Context Rows",
+            Self::CollapseAllExpanded => "Collapse All Expanded",
             Self::ToggleAllOptions => "Toggle All Options",
             Self::SaveMerge => "Save Merge",
             Self::NextFrame => "Video: Next Frame",
@@ -314,6 +318,7 @@ impl Action for FileAction {
                 key: Key::CloseBracket,
                 modifiers: Modifiers::ALT,
             }],
+            Self::CollapseAllExpanded => &[],
             Self::ToggleAllOptions => &[Shortcut::Key {
                 key: Key::A,
                 modifiers: Modifiers::ALT,
@@ -864,9 +869,10 @@ mod tests {
     }
 
     #[test]
-    fn every_file_action_has_a_default() {
+    fn every_file_action_but_collapse_all_expanded_has_a_default() {
         for &action in FileAction::all() {
-            assert!(!action.defaults().is_empty(), "{action:?}");
+            let unbound = action == FileAction::CollapseAllExpanded;
+            assert_eq!(action.defaults().is_empty(), unbound, "{action:?}");
         }
     }
 
@@ -1082,6 +1088,7 @@ mod tests {
                 FileAction::DiffOnly,
                 FileAction::FewerContextRows,
                 FileAction::MoreContextRows,
+                FileAction::CollapseAllExpanded,
                 FileAction::ToggleAllOptions,
                 FileAction::SaveMerge,
                 FileAction::NextFrame,
@@ -1228,6 +1235,26 @@ mod tests {
             *saved.keymap.shortcuts_mut(FileAction::ClearFilePaths) = custom.clone();
             let keymap = load(serde_json::to_value(&saved).unwrap());
             assert_eq!(keymap.shortcuts(FileAction::ClearFilePaths), custom);
+        }
+
+        #[test]
+        fn a_save_from_before_collapse_all_expanded_loads_it_unbound_and_keeps_a_bound_key() {
+            let mut save = serde_json::to_value(Keybindings::default()).unwrap();
+            let keymap = save["keymap"].as_object_mut().unwrap();
+            assert!(keymap.remove("collapse_all_expanded").is_some());
+            let mut saved = Keybindings {
+                keymap: load(save),
+                user_quick_diffs: Vec::new(),
+            };
+            assert_eq!(saved.keymap.shortcuts(FileAction::CollapseAllExpanded), []);
+
+            let bound = shortcut(Key::K, CTRL_ALT);
+            *saved.keymap.shortcuts_mut(FileAction::CollapseAllExpanded) = vec![bound];
+            let keymap = load(serde_json::to_value(&saved).unwrap());
+            assert_eq!(
+                keymap.dispatch(&[press(Key::K, CTRL_ALT)], false),
+                [FileAction::CollapseAllExpanded]
+            );
         }
 
         #[test]
