@@ -844,6 +844,28 @@ fn the_arrow_between_the_path_bars_opens_the_other_sides_folder_on_the_empty_sid
 }
 
 #[test]
+fn the_arrow_opens_the_other_sides_exact_folder_whatever_root_the_empty_side_has() {
+    let dirs = folder_dirs();
+    let folder = UniversalPath::from(dirs[0].path());
+    for root in ["//depot/main", &dirs[1].path().to_string_lossy()] {
+        let mut app = ZApp::new();
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        state.file_1.restore_path(folder.clone(), None);
+        state.file_2.set_root(UniversalPath::from(root));
+        let ctx = egui::Context::default();
+        frames_until(&ctx, &mut app, "showed the one-sided folder", |_, texts| {
+            texts.iter().any(|text| text.contains(FOLDER_NAMES[0]))
+        });
+
+        click_text(&ctx, &mut app, "→");
+
+        frames_until(&ctx, &mut app, "opened the folder on both sides", |app, _| {
+            sides(app) == [folder.clone(), folder.clone()]
+        });
+    }
+}
+
+#[test]
 fn a_pick_arriving_between_frames_moves_the_next_picks_start_folder() {
     let dir = tempdir().unwrap();
     let pair = write_pair(dir.path(), "txt", b"left\n", b"right\n");
@@ -933,16 +955,24 @@ fn the_folder_path_bars_follow_the_tree_columns_through_split_drags_and_reset() 
         }
         aligned_frame(app, vec![button(from + egui::vec2(dx, 0.0), false)])
     };
+    frames_until(&ctx, &mut app, "finished the compare", |app, texts| {
+        !app.folder.is_comparing() && texts.iter().any(|text| text.contains(", 0 pending"))
+    });
+    let extra_passes = || ctx.cumulative_pass_nr() - ctx.cumulative_frame_nr();
     let rest = aligned_frame(&mut app, Vec::new());
+    let extra_passes_at_rest = extra_passes();
 
     let center = painted_at(&ctx, &mut app, "≠").x;
     let after_tree_drag = drag(&mut app, egui::pos2(center, SCREEN.y / 2.0), 80.0);
-    assert!(after_tree_drag > rest + 40.0);
+    assert!((after_tree_drag - rest - 80.0).abs() < 0.5, "{rest} -> {after_tree_drag}");
 
     let center = painted_at(&ctx, &mut app, "≠").x;
     let path_bar_y = painted_at(&ctx, &mut app, "Source control").y;
     let after_header_drag = drag(&mut app, egui::pos2(center, path_bar_y), -160.0);
-    assert!(after_header_drag < after_tree_drag - 80.0);
+    assert!(
+        (after_tree_drag - after_header_drag - 160.0).abs() < 0.5,
+        "{after_tree_drag} -> {after_header_drag}"
+    );
 
     let center = painted_at(&ctx, &mut app, "≠").x;
     click_at(
@@ -954,6 +984,7 @@ fn the_folder_path_bars_follow_the_tree_columns_through_split_drags_and_reset() 
     );
     let reset = aligned_frame(&mut app, Vec::new());
     assert!((reset - rest).abs() < 0.5);
+    assert_eq!(extra_passes(), extra_passes_at_rest, "a split drag or reset discarded a pass");
 }
 
 fn click_text(ctx: &egui::Context, app: &mut ZApp, text: &str) {

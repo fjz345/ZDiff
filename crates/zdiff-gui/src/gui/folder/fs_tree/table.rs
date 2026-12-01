@@ -33,6 +33,10 @@ pub fn two_folder_center_width(ui: &egui::Ui, likeness_bar: bool) -> f32 {
     CenterLayout::measure(ui, likeness_bar).width(ui.spacing().item_spacing.x)
 }
 
+pub fn two_folder_strip_id() -> egui::Id {
+    egui::Id::new("two_folder_diff_table_split_strip")
+}
+
 pub struct NodeColumn<'a> {
     pub header: &'a str,
     pub width: f32,
@@ -469,6 +473,7 @@ pub fn draw_ui_folder_tree(
 
             let mut split_table =
                 SplitTable::new("two_folder_diff_table", &mut *two_folder.split)
+                    .strip_moved_by_follower(two_folder_strip_id())
                     .center_width(center.width(ui.spacing().item_spacing.x))
                     .h_scroll(
                         &mut two_folder.table.offsets,

@@ -46,6 +46,14 @@ impl Split {
     }
 }
 
+fn move_split(strip: &egui::Response, split: &mut Split, shared: f32) {
+    if strip.double_clicked() {
+        split.reset();
+    } else if strip.dragged() {
+        split.drag(strip.drag_delta().x, shared);
+    }
+}
+
 /// Below two minimum widths, both sides get half.
 fn clamp_left(left: f32, shared: f32) -> f32 {
     let min = MIN_SIDE_WIDTH.min(shared * 0.5);
@@ -84,6 +92,13 @@ pub struct SplitTableOutput {
     pub scroll_offset: f32,
 }
 
+#[derive(Clone, Copy)]
+enum Strip {
+    Own,
+    MovedByFollower(egui::Id),
+    AlsoFollows(egui::Id),
+}
+
 pub struct SplitTable<'a> {
     id_salt: egui::Id,
     split: &'a mut Split,
@@ -94,6 +109,7 @@ pub struct SplitTable<'a> {
     striped: bool,
     selected_row: Option<usize>,
     single: bool,
+    strip: Strip,
 }
 
 impl<'a> SplitTable<'a> {
@@ -108,7 +124,19 @@ impl<'a> SplitTable<'a> {
             striped: false,
             selected_row: None,
             single: false,
+            strip: Strip::Own,
         }
+    }
+
+    // For two tables over one split: the one drawn first moves it, so both lay out the same frame.
+    pub fn strip_moved_by_follower(mut self, strip_id: egui::Id) -> Self {
+        self.strip = Strip::MovedByFollower(strip_id);
+        self
+    }
+
+    pub fn follow_strip(mut self, strip_id: egui::Id) -> Self {
+        self.strip = Strip::AlsoFollows(strip_id);
+        self
     }
 
     /// One column over the full width: no center, no right side, no split. Cells and the header
@@ -178,6 +206,7 @@ impl<'a> SplitTable<'a> {
             striped,
             selected_row,
             single,
+            strip: strip_mode,
         } = self;
         let spacing = ui.spacing().item_spacing.x;
         let area = ui.available_rect_before_wrap();
@@ -198,19 +227,22 @@ impl<'a> SplitTable<'a> {
         } else {
             let x = side_x(split.widths(shared));
             let strip_rect = egui::Rect::from_x_y_ranges(x[0].max..=x[1].min, area.y_range());
+            let strip_id = match strip_mode {
+                Strip::MovedByFollower(id) => id,
+                Strip::Own | Strip::AlsoFollows(_) => ui.id().with((id_salt, "split_strip")),
+            };
             // Registered before the cells, so the center's buttons are on top and keep their clicks.
-            let strip = ui.interact(
-                strip_rect,
-                ui.id().with((id_salt, "split_strip")),
-                egui::Sense::click_and_drag(),
-            );
+            let strip = ui.interact(strip_rect, strip_id, egui::Sense::click_and_drag());
             if strip.hovered() || strip.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             }
-            if strip.double_clicked() {
-                split.reset();
-            } else if strip.dragged() {
-                split.drag(strip.drag_delta().x, shared);
+            if !matches!(strip_mode, Strip::MovedByFollower(_)) {
+                move_split(&strip, split, shared);
+            }
+            if let Strip::AlsoFollows(id) = strip_mode
+                && let Some(followed) = ui.ctx().read_response(id)
+            {
+                move_split(&followed, split, shared);
             }
         }
         let (widths, x) = if single {

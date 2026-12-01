@@ -38,7 +38,7 @@ use crate::folder::{
     folder_keymap::{self, FolderAction},
     fs_tree::{
         FileSystemView, RowsId, VisibleRowTwoFolderDiff, apply_blueprint_results, picked_file,
-        two_folder_center_width,
+        two_folder_center_width, two_folder_strip_id,
     },
     open_file::{self, OpenFileSettings},
     panes::{PathDiffView, TreeBehavior, ViewChoice},
@@ -955,6 +955,10 @@ impl FolderView {
 
     pub fn center_width(&self, ui: &egui::Ui) -> f32 {
         two_folder_center_width(ui, self.state.likeness_bar)
+    }
+
+    pub fn split_strip_id(&self) -> egui::Id {
+        two_folder_strip_id()
     }
 
     pub fn ui(

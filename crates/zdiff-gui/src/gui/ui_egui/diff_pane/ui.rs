@@ -434,7 +434,7 @@ impl FileDiffPane {
         let mut header_rects = [egui::Rect::NOTHING; 2];
         let mut browse: [Option<String>; 2] = [None, None];
         let mut back = [false; 2];
-        let mut open_on_empty_side: [Option<UniversalPath>; 2] = [None, None];
+        let mut open_on_empty_side: Option<UniversalPath> = None;
         let browser_open = self.browsers.each_ref().map(Option::is_some);
         let content_rect = ui.vertical(|ui| {
             ui.set_min_width(available_width);
@@ -484,6 +484,9 @@ impl FileDiffPane {
                             ));
                             let mut table = SplitTable::new("file_diff_table", &mut *split)
                                 .center_width(center_width);
+                            if let Some(folder) = ctx.folder.as_deref() {
+                                table = table.follow_strip(folder.split_strip_id());
+                            }
                             // Images are drawn below the header (the path editors), in the
                             // table's columns, outside its scroll area so the wheel zooms.
                             let mut image_left_width = None;
@@ -700,10 +703,6 @@ impl FileDiffPane {
                                             _ => None,
                                         };
                                         if let Some(empty) = empty {
-                                            let roots = [
-                                                ctx.file_source_root.as_ref(),
-                                                ctx.file_target_root.as_ref(),
-                                            ];
                                             let other = paths[1 - empty];
                                             let slot = path_row_slot(ui);
                                             if ui
@@ -712,11 +711,7 @@ impl FileDiffPane {
                                                 })
                                                 .inner
                                             {
-                                                open_on_empty_side[empty] = file_path_request(
-                                                    &other.to_string(),
-                                                    paths[empty],
-                                                    roots[empty],
-                                                );
+                                                open_on_empty_side = Some(other.clone());
                                             }
                                         }
                                     }
@@ -1381,7 +1376,6 @@ impl FileDiffPane {
                                 audio_meta::show(ui, processor);
                             }
                             if let Some(folder) = ctx.folder.as_deref_mut() {
-                                let header_split = *split;
                                 ui.scope(|ui| {
                                     // The pane's monospace and zero row spacing are for text rows.
                                     ui.reset_style();
@@ -1389,10 +1383,6 @@ impl FileDiffPane {
                                         .ui(ui, ctx.sides_swapped, *ctx.h_scroll_linked, split)
                                         .open_pair;
                                 });
-                                // The path bars were drawn before the tree's strip moved the split.
-                                if *split != header_split {
-                                    ui.ctx().request_discard("folder split moved");
-                                }
                             }
                             if let Some(sides) = side_viewers.as_mut() {
                                 let text = sides.text;
@@ -1501,10 +1491,10 @@ impl FileDiffPane {
         .response
         .rect;
 
-        // Not set in the center header cell: the path bar drawn after it would overwrite it.
-        let requests = [&mut *ctx.load_file_1_request, &mut *ctx.load_file_2_request];
-        for (request, open) in requests.into_iter().zip(open_on_empty_side) {
-            *request = request.take().or(open);
+        // A pair, not a path request: set_path would join the empty side's root to the path.
+        // Not set in the center header cell: the folder view drawn after it sets the request.
+        if let Some(folder) = open_on_empty_side {
+            *ctx.open_pair_request = ctx.open_pair_request.take().or(Some([folder.clone(), folder]));
         }
         for (i, side) in [ActiveSide::Left, ActiveSide::Right]
             .into_iter()
