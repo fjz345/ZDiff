@@ -214,7 +214,7 @@ impl PathDiffPane {
                 toggle_button(
                     ui,
                     ctx.details,
-                    RichText::new("D").strong(),
+                    RichText::new("🕒").strong(),
                     "Details: each side's size and modification time; a folder shows the total of the files shown below it",
                 );
                 toggle_button(
