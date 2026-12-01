@@ -76,6 +76,15 @@ pub(super) fn center_layout(
     }
 }
 
+pub(super) fn revert_arrow(button: egui::Rect, rightward: bool) -> ([egui::Pos2; 2], [egui::Pos2; 3]) {
+    let half = 0.35 * button.width().min(button.height());
+    let forward = egui::vec2(if rightward { half } else { -half }, 0.0);
+    let tip = button.center() + forward;
+    let back = tip - 0.7 * forward;
+    let wing = egui::vec2(0.0, 0.7 * half);
+    ([button.center() - forward, tip], [back - wing, tip, back + wing])
+}
+
 pub(super) fn row_symbol(
     row: &DiffRow,
     [delete, insert, modified]: [egui::Color32; 3],
@@ -205,6 +214,31 @@ mod tests {
         for slot in layout.slots(cell, 18.0) {
             assert_eq!(slot.height(), 18.0);
             assert_eq!(slot.center().y, cell.center().y);
+        }
+    }
+
+    #[test]
+    fn a_revert_arrow_points_at_the_side_it_replaces_and_fits_its_button() {
+        for size in [egui::vec2(15.0, 18.0), egui::vec2(11.0, 12.0)] {
+            let button = egui::Rect::from_min_size(egui::pos2(100.3, 40.7), size);
+            let center = button.center();
+            let [right, left] = [true, false].map(|rightward| super::revert_arrow(button, rightward));
+            let ([tail, tip], [wing_a, head_tip, wing_b]) = right;
+
+            assert!(tail.x < center.x && tip.x > center.x);
+            assert_eq!(head_tip, tip);
+            for wing in [wing_a, wing_b] {
+                assert!(wing.x < tip.x);
+            }
+            assert!(wing_a.y < tip.y && wing_b.y > tip.y);
+            for point in right.0.iter().chain(&right.1) {
+                assert!(button.contains(*point), "{point:?} outside {button:?}");
+            }
+
+            let mirrored = |p: egui::Pos2| egui::pos2(2.0 * center.x - p.x, p.y);
+            for (r, l) in right.0.iter().chain(&right.1).zip(left.0.iter().chain(&left.1)) {
+                assert!((mirrored(*r) - *l).length() < 1e-3, "{r:?} does not mirror {l:?}");
+            }
         }
     }
 

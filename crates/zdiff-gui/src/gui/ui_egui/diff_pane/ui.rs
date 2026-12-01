@@ -1148,14 +1148,20 @@ impl FileDiffPane {
                                                         revert::hunk_starting_at(&d.precomputed_diffs, row_index)
                                                             .map(|hunk| (d, hunk))
                                                     });
-                                                    let mut revert_button = |ui: &mut egui::Ui, slot: egui::Rect, target: RevertTarget, label: &str| {
+                                                    let mut revert_button = |ui: &mut egui::Ui, slot: egui::Rect, target: RevertTarget, rightward: bool| {
                                                         let Some((diff_ctx, hunk)) = hunk else {
                                                             return;
                                                         };
+                                                        if revert::check_revert(diff_ctx, target, &temp_root).is_err() {
+                                                            return;
+                                                        }
                                                         let (_, hover) = revert_texts(target);
-                                                        if revert::check_revert(diff_ctx, target, &temp_root).is_ok()
-                                                            && ui.put(slot, egui::Button::new(label)).on_hover_text(hover).clicked()
-                                                        {
+                                                        let response = ui.put(slot, egui::Button::new("")).on_hover_text(hover);
+                                                        let stroke = egui::Stroke::new(1.5, ui.style().interact(&response).fg_stroke.color);
+                                                        let (shaft, head) = revert_arrow(response.rect, rightward);
+                                                        ui.painter().line_segment(shaft, stroke);
+                                                        ui.painter().add(egui::Shape::line(head.to_vec(), stroke));
+                                                        if response.clicked() {
                                                             *ctx.revert_request = Some(RevertRequest { hunk, target });
                                                         }
                                                     };
@@ -1168,7 +1174,7 @@ impl FileDiffPane {
                                                     }
                                                     let [left_target, right_target] =
                                                         shown.map(|side| [RevertTarget::Left, RevertTarget::Right][side]);
-                                                    revert_button(ui, left_slot, left_target, "<");
+                                                    revert_button(ui, left_slot, left_target, false);
                                                     if let Some((symbol, color)) =
                                                         row_symbol(diff_row, symbol_colors).filter(|_| marks.any())
                                                     {
@@ -1178,7 +1184,7 @@ impl FileDiffPane {
                                                                 .selectable(false),
                                                         );
                                                     }
-                                                    revert_button(ui, right_slot, right_target, ">");
+                                                    revert_button(ui, right_slot, right_target, true);
                                                 }
                                                 }
                                             }
