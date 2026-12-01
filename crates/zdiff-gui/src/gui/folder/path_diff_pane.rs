@@ -417,7 +417,7 @@ fn state_filter_button(ui: &mut egui::Ui, states: &mut StateSet) {
         .map(state_class_glyphs)
         .collect();
     let tooltip = format!(
-        "Showing {}. Click cycles All, Diff (≠ − +), =≠ (no − +), = (= ≈)",
+        "Showing {}. Click cycles All, Δ Diff (≠ − +), =≠ (no − +), = (= ≈)",
         shown.join(" ")
     );
     if ui.add_sized(size, button).on_hover_text(tooltip).clicked() {
