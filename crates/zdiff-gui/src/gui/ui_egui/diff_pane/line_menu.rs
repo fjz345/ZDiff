@@ -39,7 +39,7 @@ pub(super) fn other(side: ActiveSide) -> ActiveSide {
     }
 }
 
-fn side_name(side: ActiveSide) -> &'static str {
+pub(super) fn side_name(side: ActiveSide) -> &'static str {
     ["left", "right"][side as usize]
 }
 
