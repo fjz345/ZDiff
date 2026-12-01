@@ -5,7 +5,7 @@ use zcommon_ui::style_window::role_color;
 use zdiff_folder::scan::SkippedEntry;
 
 use crate::folder::{
-    compare_picks::ComparePicks,
+    compare_picks::{ComparePicks, pick_key_text},
     fs_tree::{DiffState, FolderRole, VisibleRowTwoFolderDiff},
     roots::Side,
 };
@@ -106,7 +106,7 @@ pub fn ui_status_summary(
 }
 
 pub fn ui_compare_picks(ui: &mut egui::Ui, picks: &ComparePicks, diff_key: Option<&str>) {
-    if let Some(text) = picks.status_text(diff_key) {
+    if let Some(text) = picks.status_text(diff_key, &pick_key_text(ui.ctx())) {
         let color = role_color(ui.ctx(), FolderRole::PickOutline);
         ui.colored_label(color, text)
             .on_hover_text(picks.rel_paths());

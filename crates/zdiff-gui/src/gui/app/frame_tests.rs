@@ -1634,8 +1634,7 @@ fn in_the_map_ctrl_d_ctrl_enter_ctrl_click_and_a_double_click_open_as_in_the_tre
     assert_eq!(sides(&mut app), only_right);
 
     let (ctx, mut app) = map_app();
-    let pos = painted_at(&ctx, &mut app, "+ only_right.txt");
-    ctrl_click_at(&ctx, &mut app, pos);
+    click_then_ctrl_clicks(&ctx, &mut app, &["+ only_right.txt", "a.txt"]);
     press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
     assert_eq!(
         sides(&mut app),
@@ -1672,8 +1671,47 @@ fn ctrl_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2) {
     }
 }
 
+fn click_then_ctrl_clicks(ctx: &egui::Context, app: &mut ZApp, names: &[&str]) {
+    let (first, rest) = names.split_first().expect("a file to click");
+    let pos = painted_at(ctx, app, first);
+    click_at(ctx, app, pos, egui::PointerButton::Primary, 1);
+    for name in rest {
+        let pos = painted_at(ctx, app, name);
+        ctrl_click_at(ctx, app, pos);
+    }
+}
+
+fn past_the_double_click_delay(ctx: &egui::Context, app: &mut ZApp) {
+    for _ in 0..30 {
+        frame_texts(ctx, app, Vec::new());
+    }
+}
+
 #[test]
-fn ctrl_click_outlines_a_source_that_ctrl_d_diffs_against_the_selected_file_and_esc_clears() {
+fn a_click_then_a_ctrl_click_pick_source_and_target_and_a_double_click_on_either_diffs_them() {
+    let dirs = folder_dirs();
+    for (name, text) in [("Pink.json", "{\"a\": 1}\n"), ("Yellow.json", "{\"a\": 2}\n")] {
+        std::fs::write(dirs[0].path().join(name), text).unwrap();
+    }
+    let source_and_target =
+        ["Pink.json", "Yellow.json"].map(|name| UniversalPath::Local(dirs[0].path().join(name)));
+    let (ctx, mut app) = shown_folder_app(&dirs);
+
+    click_then_ctrl_clicks(&ctx, &mut app, &["Pink.json", "Yellow.json"]);
+
+    for name in ["Yellow.json", "Pink.json"] {
+        past_the_double_click_delay(&ctx, &mut app);
+        let pos = painted_at(&ctx, &mut app, name);
+        click_at(&ctx, &mut app, pos, egui::PointerButton::Primary, 2);
+        assert_eq!(sides(&mut app), source_and_target, "{name}");
+        frames_until_the_text_diff_shows(&ctx, &mut app);
+        mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
+        frames_until_the_folder_tree_shows(&ctx, &mut app);
+    }
+}
+
+#[test]
+fn ctrl_d_diffs_the_source_against_the_ctrl_clicked_target_until_esc_clears_the_picks() {
     let dirs = folder_dirs();
     for (name, text) in [("a.txt", "a\nb\n"), ("b.txt", "a\nc\n")] {
         std::fs::write(dirs[0].path().join(name), text).unwrap();
@@ -1682,33 +1720,26 @@ fn ctrl_click_outlines_a_source_that_ctrl_d_diffs_against_the_selected_file_and_
 
     let (ctx, mut app) = shown_folder_app(&dirs);
     let folders = sides(&mut app);
-    let cursor = app.folder.cursor_mut().clone();
-    for name in ["a.txt", "b.txt"] {
-        let pos = painted_at(&ctx, &mut app, name);
-        ctrl_click_at(&ctx, &mut app, pos);
-    }
-    assert_eq!(*app.folder.cursor_mut(), cursor);
-    let source_and_target = [left.join("b.txt"), left.join("a.txt")].map(UniversalPath::Local);
+    click_then_ctrl_clicks(&ctx, &mut app, &["a.txt", "b.txt"]);
+    assert_eq!(*app.folder.cursor_mut(), TreeCursor::at("b.txt"));
+    let source_and_target = [left.join("a.txt"), left.join("b.txt")].map(UniversalPath::Local);
     for _ in 0..2 {
-        press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
+        press_on_cursor_row(&ctx, &mut app, "b.txt", egui::Key::D);
         assert_eq!(sides(&mut app), source_and_target);
         frames_until_the_text_diff_shows(&ctx, &mut app);
         mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
         assert_eq!(viewers(&mut app), Some(Viewers::Folders));
     }
-    press_on_cursor_row(&ctx, &mut app, "b.txt", egui::Key::D);
-    assert_eq!(sides(&mut app), folders);
     frame_texts(
         &ctx,
         &mut app,
         key_press(egui::Key::Escape, egui::Modifiers::NONE),
     );
-    press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
+    press_on_cursor_row(&ctx, &mut app, "b.txt", egui::Key::D);
     assert_eq!(sides(&mut app), folders);
 
     let (ctx, mut app) = shown_folder_app(&dirs);
-    let pos = painted_at(&ctx, &mut app, FOLDER_NAMES[1]);
-    ctrl_click_at(&ctx, &mut app, pos);
+    click_then_ctrl_clicks(&ctx, &mut app, &[FOLDER_NAMES[1], "a.txt"]);
     press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
     assert_eq!(
         sides(&mut app),
@@ -1728,16 +1759,10 @@ fn with_three_way_picks_two_outlines_and_the_selected_file_open_a_merge_and_off_
         *app.folder.three_way_picks_mut() = true;
         (ctx, app)
     };
-    let ctrl_click = |ctx: &egui::Context, app: &mut ZApp, names: &[&str]| {
-        for name in names {
-            let pos = painted_at(ctx, app, name);
-            ctrl_click_at(ctx, app, pos);
-        }
-    };
 
     let (ctx, mut app) = three_way_app();
     let folders = sides(&mut app);
-    ctrl_click(&ctx, &mut app, &["a.txt", "b.txt"]);
+    click_then_ctrl_clicks(&ctx, &mut app, &["a.txt", "b.txt", "c.txt"]);
     press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
     assert!(app.merge.is_some());
     assert_eq!(sides(&mut app), folders);
@@ -1752,7 +1777,7 @@ fn with_three_way_picks_two_outlines_and_the_selected_file_open_a_merge_and_off_
     });
 
     let (ctx, mut app) = three_way_app();
-    ctrl_click(&ctx, &mut app, &["a.txt"]);
+    click_then_ctrl_clicks(&ctx, &mut app, &["a.txt", "c.txt"]);
     press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
     assert!(app.merge.is_none());
     let source_and_target = |source| [left.join(source), left.join("c.txt")];
@@ -1762,7 +1787,7 @@ fn with_three_way_picks_two_outlines_and_the_selected_file_open_a_merge_and_off_
     );
 
     let (ctx, mut app) = three_way_app();
-    ctrl_click(&ctx, &mut app, &["a.txt", "b.txt"]);
+    click_then_ctrl_clicks(&ctx, &mut app, &["a.txt", "b.txt", "c.txt"]);
     *app.folder.three_way_picks_mut() = false;
     press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
     assert!(app.merge.is_none());
@@ -1773,19 +1798,31 @@ fn with_three_way_picks_two_outlines_and_the_selected_file_open_a_merge_and_off_
 }
 
 #[test]
-fn the_row_menu_picks_a_source_and_diffs_it_with_the_right_clicked_rows_target() {
+fn a_picked_rows_menu_opens_the_source_against_the_target_and_the_targets_row_diffs_left_with_right() {
     let dirs = a_txt_pair_dirs();
-    let [left, right] = dirs.each_ref().map(|dir| dir.path().to_owned());
-    let (ctx, mut app) = shown_folder_app(&dirs);
+    let right = dirs[1].path().to_owned();
+    let source_and_target =
+        [right.join(FOLDER_NAMES[1]), right.join("a.txt")].map(UniversalPath::Local);
+    for (name, item, expected) in [
+        (FOLDER_NAMES[1], "Open Diff", source_and_target.clone()),
+        ("a.txt", "Open Diff", source_and_target.clone()),
+        ("a.txt", "Diff Left With Right", sides_at(&dirs, "a.txt")),
+    ] {
+        let (ctx, mut app) = shown_folder_app(&dirs);
+        let source = painted_at(&ctx, &mut app, FOLDER_NAMES[1]);
+        click_at(&ctx, &mut app, source, egui::PointerButton::Primary, 1);
+        let target = right_side_name(&ctx, &mut app, "a.txt");
+        ctrl_click_at(&ctx, &mut app, target);
 
-    row_menu_item(&ctx, &mut app, FOLDER_NAMES[1], "Pick as Source");
-    let name = right_side_name(&ctx, &mut app, "a.txt");
-    click_at(&ctx, &mut app, name, egui::PointerButton::Secondary, 1);
-    click_text(&ctx, &mut app, "Diff Source With Target");
-    assert_eq!(
-        sides(&mut app),
-        [right.join(FOLDER_NAMES[1]), left.join("a.txt")].map(UniversalPath::Local)
-    );
+        let pos = painted_at(&ctx, &mut app, name);
+        click_at(&ctx, &mut app, pos, egui::PointerButton::Secondary, 1);
+        let texts = frame_texts(&ctx, &mut app, Vec::new());
+        let count = |text: &str| texts.iter().filter(|painted| *painted == text).count();
+        assert_eq!(count("Open Diff"), 1, "{name}");
+        assert_eq!(count("Diff Source With Target"), 0, "{name}");
+        click_text(&ctx, &mut app, item);
+        assert_eq!(sides(&mut app), expected, "{name}: {item}");
+    }
 }
 
 #[test]

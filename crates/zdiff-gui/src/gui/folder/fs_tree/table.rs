@@ -381,8 +381,8 @@ pub fn draw_ui_folder_tree(
                     layout,
                     extra_menu.as_deref_mut(),
                 );
-                if cell.clicked {
-                    clicked_row = Some(entry);
+                if let Some(click) = cell.click {
+                    clicked_row = Some((entry, side, click));
                 }
                 if cell.toggle {
                     toggle_row = Some(entry);
@@ -563,20 +563,36 @@ pub fn draw_ui_folder_tree(
                 pitch,
             );
         });
-    if let Some(entry) = center_clicked_row {
-        clicked_row = Some(entry);
+    let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+    if let Some(entry) = center_clicked_row
+        && let Some(click) = pick_click(ui.input(|i| i.modifiers))
+    {
+        clicked_row = Some((entry, left_else_right(entry), click));
     }
     if let Some(entry) = center_double_clicked_row {
-        if !entry.is_dir {
-            *tool_message = on_row_item_clicked(
-                file_system_1_view.as_ref(),
-                file_system_2_view.as_ref(),
-                entry,
-                diff_tool_config,
-            );
+        let picked = two_folder
+            .as_ref()
+            .and_then(|t| t.compare_picks.open_row(row_files(views, entry)));
+        if let Some(open) = picked {
+            *tool_message = open_picks(views, &open, diff_tool_config);
+        } else if !entry.is_dir {
+            *tool_message = on_row_item_clicked(views[0], views[1], entry, diff_tool_config);
         } else if !flat {
             toggle_row = Some(entry);
         }
+    }
+    let mut select_row = None;
+    if let Some((entry, side, click)) = clicked_row {
+        let selects = match two_folder.as_mut() {
+            Some(two_folder) => {
+                ui.ctx().request_repaint();
+                two_folder
+                    .compare_picks
+                    .click(click, side, row_files(views, entry))
+            }
+            None => true,
+        };
+        select_row = selects.then_some(entry);
     }
     if let Some(two_folder) = two_folder {
         two_folder.find.chip_event = chip_event;
@@ -585,7 +601,6 @@ pub fn draw_ui_folder_tree(
         }
         if let Some(edit) = pick_edit {
             if let Some(open) = two_folder.compare_picks.apply(edit) {
-                let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
                 *tool_message = open_picks(views, &open, diff_tool_config);
             }
             ui.ctx().request_repaint();
@@ -600,7 +615,7 @@ pub fn draw_ui_folder_tree(
             view.toggle_collapse(id);
         }
     }
-    if let Some(entry) = clicked_row {
+    if let Some(entry) = select_row {
         *cursor = TreeCursor::at(&entry.rel_path);
     }
 

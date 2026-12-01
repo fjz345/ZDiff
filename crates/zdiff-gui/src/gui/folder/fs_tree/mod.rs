@@ -37,7 +37,8 @@ use zcommon_ui::style_window::role_color;
 use zcommon_ui::table::{Rows, Split, SplitColumn, SplitTable};
 
 use crate::folder::compare_picks::{
-    ComparePicks, Pick, PickEdit, PickOpen, PickRole, pick_menu, show_pick_menu,
+    ComparePicks, Pick, PickClick, PickEdit, PickOpen, PickOpenItem, PickRole, pick_click,
+    pick_menu, show_pick_menu, show_pick_open_items,
 };
 use crate::folder::file_pairs::{FilePairs, PairEdit, Pairing, pair_menu, show_pair_menu};
 use crate::folder::folder_keymap::FolderAction;
@@ -55,7 +56,7 @@ use crate::folder::tree_likeness::{
     FolderLikeness, LikenessSum, PreviewPair, likeness_cell, ui_likeness_cell,
 };
 use crate::folder::tree_menu::{
-    Entry, RootRequests, RowAction, RowMenuKeys, apply_row_action, row_menu, show_row_menu,
+    Entry, Item, RootRequests, RowAction, RowMenuKeys, apply_row_action, row_menu, show_row_menu,
 };
 use crate::folder::tree_sort::{SortKey, TreeSort, sort_two_folder_rows};
 use crate::folder::tree_tolerance::{SideMeta, Tolerance, similar_tooltip};

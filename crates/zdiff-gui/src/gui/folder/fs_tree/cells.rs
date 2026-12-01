@@ -758,15 +758,15 @@ impl MetaColumn {
 }
 
 pub(super) struct SideCell {
-    pub(super) clicked: bool,
+    pub(super) click: Option<PickClick>,
     pub(super) toggle: bool,
     pub(super) action: Option<RowAction>,
     pub(super) pair_edit: Option<PairEdit>,
     pub(super) pick_edit: Option<PickEdit>,
 }
 
-/// Draws one side of a row that `two_folder_cursor_rows` doesn't hide. `clicked` is a click
-/// with either button, which moves the cursor to the row.
+/// Draws one side of a row that `two_folder_cursor_rows` doesn't hide. `click` is a click
+/// with either button, a right-click counting as a plain one.
 pub(super) fn render_side_cell(
     ui: &mut egui::Ui,
     row: &RowCell,
@@ -818,13 +818,10 @@ pub(super) fn render_side_cell(
     let clip = ui.clip_rect();
     let cell_rect = egui::Rect::from_x_y_ranges(clip.x_range(), ui.max_rect().y_range());
     let cell = ui.interact(cell_rect, ui.id().with("side_cell"), egui::Sense::click());
-    let menu_side = [Side::Folder1, Side::Folder2][side];
-    let is_file = nodes[side].is_some_and(FsNode::is_file);
-    let picking = picks.is_some() && ui.input(|i| i.modifiers.command);
-    if let Some(picks) = picks
-        && is_file
-        && picks.is_picked(menu_side, side_rel_path)
-    {
+    let files = row_files(views, entry);
+    let modifiers = ui.input(|i| i.modifiers);
+    let picking = picks.is_some() && modifiers.command;
+    if picks.is_some_and(|picks| picks.is_outlined(side, files)) {
         // Names and Details dates run flush to the clip, so the outline goes in the gap outside it.
         let outside = egui::vec2(PICK_OUTLINE_GAP, 0.0);
         let mut painter = ui.painter().clone();
@@ -841,8 +838,10 @@ pub(super) fn render_side_cell(
         column.paint(ui, stats[side], dimmed);
         ui.set_clip_rect(clip.with_max_x(clip.right() - column.width()));
     }
-    let double_click_open =
-        || open_on_double_click(views, entry, side, diff_tool_config, open_file);
+    let double_click_open = || match picks.and_then(|picks| picks.open_row(files)) {
+        Some(open) => open_picks(views, &open, diff_tool_config),
+        None => open_on_double_click(views, entry, side, diff_tool_config, open_file),
+    };
     let mut select = false;
     let mut toggle = false;
     let label = render_diff_side(
@@ -887,8 +886,7 @@ pub(super) fn render_side_cell(
         None => label,
     };
     if let (Some(picks), Some(label)) = (picks, &label)
-        && is_file
-        && let Some(role) = picks.role(menu_side, side_rel_path)
+        && let Some(role) = picks.cell_role(side, files)
     {
         paint_role_pill(ui, label.rect, role);
     }
@@ -914,19 +912,21 @@ pub(super) fn render_side_cell(
         open_keys,
     };
     let chosen = row_context_menu(&response, &row_menu, tool_message, extra_menu);
-    let primary_click = select || response.clicked();
-    let pick_click = (picking && primary_click && is_file).then(|| {
-        PickEdit::Toggle(Pick {
-            side: menu_side,
-            rel_path: side_rel_path.to_owned(),
-        })
-    });
+    let click = if response.secondary_clicked() {
+        Some(PickClick::Plain)
+    } else if !(select || response.clicked()) {
+        None
+    } else if picks.is_some() {
+        pick_click(modifiers)
+    } else {
+        Some(PickClick::Plain)
+    };
     SideCell {
-        clicked: (primary_click && !picking) || response.secondary_clicked(),
+        click,
         toggle,
         action: chosen.action,
         pair_edit: chosen.pair_edit,
-        pick_edit: chosen.pick_edit.or(pick_click),
+        pick_edit: chosen.pick_edit,
     }
 }
 
@@ -967,7 +967,8 @@ pub(crate) fn row_context_menu(
     let ids = [entry.diff_state.first(), entry.diff_state.second()];
     let nodes = [side_node(views[0], ids[0]), side_node(views[1], ids[1])];
     let menu_side = [Side::Folder1, Side::Folder2][side];
-    let side_rel_path = entry.side_rel_path(side);
+    let picks_menu = picks.map(|picks| pick_menu(picks, side, row_files(views, entry)));
+    let picks_open = picks_menu.as_ref().is_some_and(|menu| menu.open.is_some());
     let entries = nodes.map(|node| {
         node.map(|n| {
             if n.is_dir() {
@@ -980,7 +981,10 @@ pub(crate) fn row_context_menu(
     let mut chosen = RowMenuChoice::default();
     let open_file_blocked =
         views[side].and_then(|view| open_file.blocked(view.file_system.content()));
-    if let Some(menu) = row_menu(entries, menu_side, open_file_blocked) {
+    if let Some(mut menu) = row_menu(entries, menu_side, open_file_blocked) {
+        if picks_open {
+            menu.open_diff = Item::Hidden;
+        }
         response.context_menu(|ui| {
             let paths = [0, 1].map(|i| {
                 let (view, id) = (views[i]?, ids[i]?);
@@ -988,17 +992,13 @@ pub(crate) fn row_context_menu(
             });
             let paths = [0, 1].map(|i| paths[i].as_deref());
             let key_opens_it = left_else_right(entry) == side;
-            let clicked_file = nodes[side].is_some_and(FsNode::is_file).then(|| Pick {
-                side: menu_side,
-                rel_path: side_rel_path.to_owned(),
-            });
-            let picks_menu = picks.map(|picks| pick_menu(picks, clicked_file.as_ref()));
-            let key_opens_diff = picks_menu
+            let diff_key = open_keys.and_then(|keys| keys.first_shortcut_text(FolderAction::OpenDiff));
+            let open_item = picks_menu
                 .as_ref()
-                .is_none_or(|menu| !menu.diff_target && !menu.merge_target);
+                .and_then(|menu| show_pick_open_items(ui, menu, diff_key));
             let keys = RowMenuKeys {
                 keymap: open_keys,
-                opens_diff: key_opens_diff,
+                opens_diff: !picks_open,
                 opens_file: key_opens_it,
             };
             chosen.action = show_row_menu(ui, &menu, paths, menu_side, keys, |ui| {
@@ -1007,15 +1007,17 @@ pub(crate) fn row_context_menu(
                     chosen.pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
                 }
                 if let Some(picks_menu) = &picks_menu {
-                    let diff_key =
-                        open_keys.and_then(|keys| keys.first_shortcut_text(FolderAction::OpenDiff));
-                    chosen.pick_edit =
-                        show_pick_menu(ui, picks_menu, clicked_file.as_ref(), diff_key);
+                    chosen.pick_edit = show_pick_menu(ui, picks_menu);
                 }
                 if let (Some(extra_menu), Some(id)) = (extra_menu, ids[side]) {
                     extra_menu(ui, id);
                 }
             });
+            match open_item {
+                Some(PickOpenItem::Picks) => chosen.pick_edit = Some(PickEdit::Open),
+                Some(PickOpenItem::LeftWithRight) => chosen.action = Some(RowAction::OpenDiff),
+                None => {}
+            }
         });
     }
     // Opened here, not by apply_row_action: the menu's click comes frames later, without the row.

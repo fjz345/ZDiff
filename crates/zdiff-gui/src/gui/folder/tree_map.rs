@@ -14,7 +14,7 @@ use zdiff_folder::{
 };
 
 use crate::folder::{
-    compare_picks::{ComparePicks, Pick, PickEdit, pick_key_text},
+    compare_picks::{ComparePicks, PickClick, pick_click, pick_key_text},
     file_pairs::{FilePairs, Pairing},
     folder_keymap::FolderAction,
     fs_tree::{
@@ -650,8 +650,9 @@ impl TreeMap {
                      Hover a differing file to see where it differs.\n\
                      Click selects, double-click opens the diff or a one-sided file, \
                      a folder click zooms in, \
-                     Backspace or mouse back zooms out. Right-click for the tree's row menu, \
-                     {} picks a file as the diff's Source, the selected box is its Target.\n\
+                     Backspace or mouse back zooms out. Right-click for the tree's row menu. \
+                     {} on another file makes the selected file the diff's Source and that one \
+                     its Target; double-click either to diff them.\n\
                      Scroll zooms about the pointer and drag pans; middle-click or Fit \
                      shows the whole folder again.",
                     pick_key_text(ui.ctx())
@@ -725,10 +726,14 @@ impl TreeMap {
         for cell in cells {
             look.paint(&painter, tree, rows, cell);
         }
+        let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+        let files_of = |node: usize| tree.nodes[node].row.map(|row| row_files(views, &rows[row]));
         if !compare_picks.is_empty() {
             for cell in cells.iter().filter(|cell| cell.kind == CellKind::File) {
-                let entry = tree.nodes[cell.node].row.map(|row| &rows[row]);
-                if entry.is_some_and(|entry| is_picked(compare_picks, entry)) {
+                let outlined = files_of(cell.node).is_some_and(|files| {
+                    (0..2).any(|side| compare_picks.is_outlined(side, files))
+                });
+                if outlined {
                     paint_pick_outline(&painter, cell.rect);
                 }
             }
@@ -745,50 +750,72 @@ impl TreeMap {
             painter.rect_stroke(cells[i].rect, 0.0, look.hovered, StrokeKind::Inside);
         }
 
-        let (mut select, mut open, mut toggles) = (None, None, Vec::new());
+        let (mut select, mut open, mut open_picked) = (None, None, None);
         let cell_under = |clicked: bool| {
             clicked
                 .then(|| response.interact_pointer_pos())
                 .flatten()
                 .and_then(|pos| cell_at(cells, pos))
         };
-        let picking = ui.input(|i| i.modifiers.command);
+        let modifiers = ui.input(|i| i.modifiers);
+        let picking = modifiers.command;
         if let Some(i) = hovered
             && !picking
             && click_zooms(cells[i], root)
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
         }
+        let mut picks_clicked = false;
         if let Some(i) = cell_under(response.clicked()) {
             let cell = cells[i];
-            if picking {
-                let entry = tree.nodes[cell.node].row.map(|row| &rows[row]);
-                if let Some(entry) = entry.filter(|_| cell.kind == CellKind::File) {
-                    toggles = click_toggles(compare_picks, entry);
-                }
-            } else if response.double_clicked() {
+            let entry = tree.nodes[cell.node].row.map(|row| &rows[row]);
+            let file_entry = entry.filter(|_| cell.kind == CellKind::File);
+            if response.double_clicked() && !picking {
                 // The first click of a double click already acted, maybe on a layout it zoomed away.
+                open_picked =
+                    file_entry.and_then(|entry| compare_picks.open_row(row_files(views, entry)));
                 let selected_file =
                     cell.kind == CellKind::File && cursor.is_at(tree.path(rows, cell.node));
-                open = selected_file.then_some(cell.node);
-            } else {
-                match cell.kind {
-                    CellKind::File => select = Some(cell.node),
-                    CellKind::Folder { .. } | CellKind::Closed => {
+                open = (open_picked.is_none() && selected_file).then_some(cell.node);
+            } else if let Some(click) = pick_click(modifiers) {
+                picks_clicked = true;
+                match (click, cell.kind) {
+                    (PickClick::Ctrl, _) => {
+                        if let Some(entry) = file_entry
+                            && !compare_picks.unpick_row(row_files(views, entry))
+                            && click_row(compare_picks, click, views, Some(entry))
+                        {
+                            select = Some(cell.node);
+                        }
+                    }
+                    (PickClick::Plain, CellKind::File) => {
+                        if click_row(compare_picks, click, views, file_entry) {
+                            select = Some(cell.node);
+                        }
+                    }
+                    (PickClick::Plain, CellKind::Folder { .. } | CellKind::Closed) => {
+                        click_row(compare_picks, click, views, None);
                         select = Some(cell.node);
                         zoom = Some(cell.node);
                     }
-                    CellKind::Rest { .. } => zoom = (cell.node != root).then_some(cell.node),
+                    (PickClick::Plain, CellKind::Rest { .. }) => {
+                        zoom = (cell.node != root).then_some(cell.node);
+                    }
                 }
             }
         }
         if let Some(i) = cell_under(response.secondary_clicked()) {
             let cell = cells[i];
-            let has_row =
-                !matches!(cell.kind, CellKind::Rest { .. }) && tree.nodes[cell.node].row.is_some();
-            self.menu_row = has_row.then(|| tree.path(rows, cell.node).to_owned());
-            if has_row {
-                select = Some(cell.node);
+            let entry = tree.nodes[cell.node]
+                .row
+                .filter(|_| !matches!(cell.kind, CellKind::Rest { .. }))
+                .map(|row| &rows[row]);
+            self.menu_row = entry.map(|_| tree.path(rows, cell.node).to_owned());
+            if entry.is_some() {
+                picks_clicked = true;
+                if click_row(compare_picks, PickClick::Plain, views, entry) {
+                    select = Some(cell.node);
+                }
             }
         }
         // Kept by path: the menu's click comes frames later, with the pointer off the cell.
@@ -865,6 +892,9 @@ impl TreeMap {
             }
         }
         let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+        if let Some(open) = open_picked {
+            *tool_message = open_picks(views, &open, diff_tool_config);
+        }
         if let Some(entry) = open.and_then(|node| tree.nodes[node].row).map(|row| &rows[row]) {
             let side = left_else_right(entry);
             *tool_message = open_on_double_click(views, entry, side, diff_tool_config, open_file);
@@ -903,14 +933,8 @@ impl TreeMap {
         if let Some(edit) = menu_choice.pair_edit {
             file_pairs.request(edit);
         }
-        let pick_edits: Vec<PickEdit> = match menu_choice.pick_edit {
-            Some(edit) => vec![edit],
-            None => toggles.into_iter().map(PickEdit::Toggle).collect(),
-        };
-        if !pick_edits.is_empty() {
-            ui.ctx().request_repaint();
-        }
-        for edit in pick_edits {
+        if let Some(edit) = menu_choice.pick_edit {
+            picks_clicked = true;
             if let Some(open) = compare_picks.apply(edit) {
                 let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
                 *tool_message = open_picks(views, &open, diff_tool_config);
@@ -921,12 +945,11 @@ impl TreeMap {
         }
         let selected = cursor
             .rel_path()
-            .filter(|_| !compare_picks.is_empty())
             .and_then(|at| rows.iter().find(|row| row.rel_path == at));
         let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
         let target_moved = compare_picks.aim(selected.map(|entry| row_files(views, entry)));
         // The status line was drawn before this pane.
-        if *tool_message != tool_message_before || target_moved {
+        if *tool_message != tool_message_before || target_moved || picks_clicked {
             ui.ctx().request_repaint();
         }
     }
@@ -940,34 +963,17 @@ fn click_zooms(cell: MapCell, root: usize) -> bool {
     }
 }
 
-fn click_toggles(picks: &ComparePicks, entry: &VisibleRowTwoFolderDiff) -> Vec<Pick> {
-    let mut sides: Vec<usize> = picked_sides(picks, entry).collect();
-    if sides.is_empty() {
-        sides.push(left_else_right(entry));
+// A box stands for both sides of its row, so it picks the left side or the only side.
+fn click_row(
+    picks: &mut ComparePicks,
+    click: PickClick,
+    views: [Option<&FileSystemView>; 2],
+    entry: Option<&VisibleRowTwoFolderDiff>,
+) -> bool {
+    match entry {
+        Some(entry) => picks.click(click, left_else_right(entry), row_files(views, entry)),
+        None => picks.click(click, 0, [None, None]),
     }
-    sides
-        .into_iter()
-        .map(|side| Pick {
-            side: [Side::Folder1, Side::Folder2][side],
-            rel_path: entry.side_rel_path(side).to_owned(),
-        })
-        .collect()
-}
-
-fn picked_sides(
-    picks: &ComparePicks,
-    entry: &VisibleRowTwoFolderDiff,
-) -> impl Iterator<Item = usize> {
-    let ids = [entry.diff_state.first(), entry.diff_state.second()];
-    [Side::Folder1, Side::Folder2]
-        .into_iter()
-        .enumerate()
-        .filter(move |&(i, side)| ids[i].is_some() && picks.is_picked(side, entry.side_rel_path(i)))
-        .map(|(i, _)| i)
-}
-
-fn is_picked(picks: &ComparePicks, entry: &VisibleRowTwoFolderDiff) -> bool {
-    picked_sides(picks, entry).next().is_some()
 }
 
 fn file_sizes(views: [Option<&FileSystemView>; 2], state: &DiffState) -> [u64; 2] {
@@ -1262,7 +1268,7 @@ fn likeness_legend(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder::compare_picks::PickOpen;
+    use crate::folder::compare_picks::{Pick, PickOpen};
     use crate::folder::tree_likeness::FolderLikeness;
 
     fn row(rel_path: &str, is_dir: bool, state: DiffState) -> VisibleRowTwoFolderDiff {
@@ -1975,8 +1981,15 @@ mod tests {
         assert_eq!(map.cursor, TreeCursor::at("a/sub/y.txt"));
     }
 
+    fn left(rel_path: &str) -> Pick {
+        Pick {
+            side: Side::Folder1,
+            rel_path: rel_path.to_owned(),
+        }
+    }
+
     #[test]
-    fn a_right_click_selects_without_zooming_and_a_ctrl_click_picks_a_file_without_selecting() {
+    fn a_right_click_selects_without_zooming_and_a_ctrl_click_makes_the_selected_file_the_source() {
         let mut map = MapHarness::new(&[("a/x.txt", 3000), ("a/y.txt", 1000), ("b.bin", 4000)]);
         map.frame(Vec::new());
 
@@ -1991,51 +2004,67 @@ mod tests {
         assert_eq!(map.map.menu_row.as_deref(), Some("a/y.txt"));
 
         map.modifiers = egui::Modifiers::COMMAND;
-        map.click("b.bin");
         map.click("a");
         assert_eq!(map.cursor, TreeCursor::at("a/y.txt"));
         assert_eq!(map.map.zoom, "", "a folder is not picked or zoomed into");
-        assert!(map.picks.is_picked(Side::Folder1, "b.bin"));
+        map.click("b.bin");
+        assert_eq!(map.cursor, TreeCursor::at("b.bin"));
         assert_eq!(map.message, None);
-        let pick = |side, rel_path: &str| Pick {
-            side,
-            rel_path: rel_path.to_owned(),
-        };
         assert_eq!(
             map.picks.open(),
-            Some(PickOpen::Diff([
-                pick(Side::Folder1, "b.bin"),
-                pick(Side::Folder2, "a/y.txt")
-            ]))
+            Some(PickOpen::Diff([left("a/y.txt"), left("b.bin")]))
         );
-        map.click("b.bin");
+
+        map.modifiers = egui::Modifiers::NONE;
+        map.click("a/y.txt");
+        assert_eq!(map.cursor, TreeCursor::at("b.bin"), "a click on the Source keeps the picks");
+        map.modifiers = egui::Modifiers::COMMAND;
+        map.click("a/y.txt");
         assert!(map.picks.is_empty());
     }
 
     #[test]
     fn a_ctrl_click_on_an_outlined_box_unpicks_it_whichever_side_is_picked() {
         let mut map = MapHarness::new(&[("x.txt", 3000), ("y.txt", 1000)]);
-        let pick = |side| Pick {
-            side,
-            rel_path: "x.txt".to_owned(),
-        };
+        let [x, y] = [[Some("x.txt"); 2], [Some("y.txt"); 2]];
         map.frame(Vec::new());
         map.modifiers = egui::Modifiers::COMMAND;
 
-        map.picks.toggle(pick(Side::Folder2));
+        map.picks.click(PickClick::Plain, 1, x);
+        map.picks.click(PickClick::Ctrl, 0, y);
         map.click("x.txt");
         assert!(map.picks.is_empty(), "the right side, picked in the tree");
 
         map.picks.set_three_way(true);
-        map.picks.toggle(pick(Side::Folder1));
-        map.picks.toggle(pick(Side::Folder2));
+        map.picks.click(PickClick::Plain, 0, x);
+        map.picks.click(PickClick::Ctrl, 1, x);
+        map.picks.click(PickClick::Ctrl, 0, y);
         map.click("x.txt");
         assert!(map.picks.is_empty(), "both sides, as Base and Source");
         map.picks.set_three_way(false);
 
         map.click("x.txt");
-        assert!(map.picks.is_picked(Side::Folder1, "x.txt"));
-        assert!(!map.picks.is_picked(Side::Folder2, "x.txt"));
+        map.click("y.txt");
+        assert_eq!(map.picks.open(), Some(PickOpen::Diff([left("x.txt"), left("y.txt")])));
+    }
+
+    #[test]
+    fn a_double_click_on_the_source_or_target_box_opens_their_diff() {
+        let mut map = MapHarness::new(&[("x.txt", 3000), ("y.txt", 1000)]);
+        map.config = DiffToolConfig::default();
+        let source_and_target = ["x.txt", "y.txt"]
+            .map(|name| zdiff::universal_path::UniversalPath::Local(map._dirs[0].path().join(name)));
+        map.frame(Vec::new());
+        map.click("x.txt");
+        map.modifiers = egui::Modifiers::COMMAND;
+        map.click("y.txt");
+        map.modifiers = egui::Modifiers::NONE;
+        for path in ["x.txt", "y.txt"] {
+            map.message = None;
+            map.clicks(path, 2);
+            let opened = map.message.take().and_then(|message| message.open_in_app);
+            assert_eq!(opened.as_ref(), Some(&source_and_target), "{path}");
+        }
     }
 
     #[test]
