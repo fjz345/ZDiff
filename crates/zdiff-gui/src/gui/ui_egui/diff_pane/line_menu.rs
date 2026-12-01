@@ -39,7 +39,7 @@ pub(super) fn other(side: ActiveSide) -> ActiveSide {
     }
 }
 
-fn side_name(side: ActiveSide) -> &'static str {
+pub(super) fn side_name(side: ActiveSide) -> &'static str {
     ["left", "right"][side as usize]
 }
 
@@ -137,13 +137,18 @@ pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
             ui.close();
         }
         let path_line = format!("{}:{shown}", file.path);
-        if ui.button("Copy Path:Line").on_hover_text(&path_line).clicked() {
+        // A strings view line is a string of the binary at that path, not one of its lines.
+        if !ctx.diff_ctx.input.strings_view
+            && ui.button("Copy Path:Line").on_hover_text(&path_line).clicked()
+        {
             ui.ctx().copy_text(path_line);
             ui.close();
         }
     }
 
-    let Some(hunk) = revert::hunk_containing(&ctx.diff_ctx.precomputed_diffs, at.diff_row) else {
+    let Some(hunk) = revert::hunk_containing(&ctx.diff_ctx.precomputed_diffs, at.diff_row)
+        .filter(|_| !ctx.diff_ctx.input.strings_view)
+    else {
         return;
     };
     ui.separator();

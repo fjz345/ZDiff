@@ -125,7 +125,7 @@ impl SharedAction {
             }],
             Self::ClearPaths => &[Shortcut::Key {
                 key: Key::W,
-                modifiers: CTRL,
+                modifiers: CTRL_SHIFT,
             }],
             Self::OpenStyle => &[Shortcut::Key {
                 key: Key::Comma,
@@ -386,7 +386,7 @@ mod tests {
             (SharedAction::Find, vec![ctrl(Key::F)]),
             (SharedAction::OpenKeybindings, vec![ctrl(Key::O)]),
             (SharedAction::SwapSides, vec![ctrl_shift(Key::S)]),
-            (SharedAction::ClearPaths, vec![ctrl(Key::W)]),
+            (SharedAction::ClearPaths, vec![ctrl_shift(Key::W)]),
             (SharedAction::OpenStyle, vec![ctrl(Key::Comma)]),
             (SharedAction::Export, vec![ctrl(Key::E)]),
             (

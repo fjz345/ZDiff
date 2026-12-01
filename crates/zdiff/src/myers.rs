@@ -91,13 +91,13 @@ impl std::fmt::Display for PinError {
                 target_lines,
             } => write!(
                 f,
-                "pin {}:{} is outside the files (left has {source_lines} lines, right has {target_lines})",
+                "pin left #{} : right #{} is outside the files (left has {source_lines} lines, right has {target_lines})",
                 pin.source + 1,
                 pin.target + 1
             ),
             PinError::NotIncreasing { pin, previous } => write!(
                 f,
-                "pin {}:{} must come after pin {}:{} on both sides",
+                "pin left #{} : right #{} must come after pin left #{} : right #{} on both sides",
                 pin.source + 1,
                 pin.target + 1,
                 previous.source + 1,
@@ -3624,13 +3624,13 @@ mod tests {
         fn reasons_use_one_based_lines() {
             assert_eq!(
                 validate_pins(&[pin(4, 0)], 4, 7).unwrap_err().to_string(),
-                "pin 5:1 is outside the files (left has 4 lines, right has 7)"
+                "pin left #5 : right #1 is outside the files (left has 4 lines, right has 7)"
             );
             assert_eq!(
                 validate_pins(&[pin(1, 4), pin(2, 3)], 10, 10)
                     .unwrap_err()
                     .to_string(),
-                "pin 3:4 must come after pin 2:5 on both sides"
+                "pin left #3 : right #4 must come after pin left #2 : right #5 on both sides"
             );
         }
 

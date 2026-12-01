@@ -1258,6 +1258,7 @@ pub struct DiffProcessor {
     /// Sides of the last request. Not reset with the ctx, which a revert or refresh rebuilds.
     pin_paths: [Option<UniversalPath>; 2],
     pin_hashes: [Option<Blake3Hash>; 2],
+    pin_strings_view: bool,
     pins_stale: bool,
     pub find_cursor: ClampedCursor,
     pub find_ctx: FindCtx,
@@ -1291,6 +1292,7 @@ impl Default for DiffProcessor {
             pins: Vec::new(),
             pin_paths: Default::default(),
             pin_hashes: Default::default(),
+            pin_strings_view: false,
             pins_stale: false,
             in_progress_input: None,
             find_cursor: ClampedCursor::default(),
@@ -1371,16 +1373,20 @@ impl DiffProcessor {
 
         // By path, not by the input's hash equality: a reload of the same file keeps its pins.
         let paths = [&input.file_1, &input.file_2].map(|f| f.as_ref().map(|f| f.path.clone()));
-        if paths != std::mem::replace(&mut self.pin_paths, paths.clone()) && !self.pins.is_empty() {
-            log::info!("File path changed, clearing {} pins", self.pins.len());
+        let hashes = [&input.file_1, &input.file_2].map(|f| f.as_ref().map(|f| f.hash));
+        let path_changed = paths != std::mem::replace(&mut self.pin_paths, paths.clone());
+        let hash_changed = hashes != std::mem::replace(&mut self.pin_hashes, hashes);
+        let view_changed =
+            input.strings_view != std::mem::replace(&mut self.pin_strings_view, input.strings_view);
+        // The strings view diffs other lines under the same paths, renumbered by each extraction.
+        if path_changed || view_changed || (input.strings_view && hash_changed) {
+            if !self.pins.is_empty() {
+                log::info!("Pinned lines replaced, clearing {} pins", self.pins.len());
+            }
             self.pins.clear();
             self.pins_stale = false;
-        }
-        // A strings view diffs other text under the same paths.
-        if !input.strings_view {
-            let hashes = [&input.file_1, &input.file_2].map(|f| f.as_ref().map(|f| f.hash));
-            let changed = hashes != std::mem::replace(&mut self.pin_hashes, hashes);
-            self.pins_stale = !self.pins.is_empty() && (self.pins_stale || changed);
+        } else {
+            self.pins_stale = !self.pins.is_empty() && (self.pins_stale || hash_changed);
         }
         input.pins = self.pins.clone();
 
@@ -4522,16 +4528,6 @@ mod tests {
                 diff(&mut processor, &input(&left, &same));
                 assert!(!processor.pins_stale());
 
-                let strings = Some(Arc::new(CachedFile::from_contents(
-                    UniversalPath::from(right_path.clone()),
-                    "strings\n".to_owned(),
-                )));
-                let mut strings_view = input(&left, &strings);
-                strings_view.strings_view = true;
-                diff(&mut processor, &strings_view);
-                diff(&mut processor, &input(&left, &same));
-                assert!(!processor.pins_stale());
-
                 let changed = write(&right_path, "y\nx\na\nb\n");
                 diff(&mut processor, &input(&left, &changed));
                 assert!(processor.pins_stale());
@@ -4558,6 +4554,66 @@ mod tests {
 
                 diff(&mut processor, &input(&left, &other));
                 assert!(processor.pins().is_empty());
+                assert!(!processor.pins_stale());
+            }
+
+            fn strings_input(dir: &Path, left: &str, right: &str) -> UpdateDiffRowsInput {
+                let side = |name: &str, text: &str| {
+                    Some(Arc::new(CachedFile::from_contents(
+                        UniversalPath::from(dir.join(name)),
+                        text.to_owned(),
+                    )))
+                };
+                UpdateDiffRowsInput {
+                    strings_view: true,
+                    ..input(&side("l.txt", left), &side("r.txt", right))
+                }
+            }
+
+            #[test]
+            fn switching_between_the_text_and_the_strings_view_clears_the_pins() {
+                let dir = tempfile::tempdir().unwrap();
+                let left = write(&dir.path().join("l.txt"), "a\nb\n");
+                let right = write(&dir.path().join("r.txt"), "x\na\nb\n");
+                let strings = strings_input(dir.path(), "aaaa\nbbbb", "xxxx\naaaa\nbbbb");
+                let mut processor = DiffProcessor::default();
+                diff(&mut processor, &input(&left, &right));
+                processor.set_pins(vec![pin(0, 0)]);
+                diff(&mut processor, &input(&left, &right));
+
+                let ctx = diff(&mut processor, &strings);
+                assert!(processor.pins().is_empty());
+                assert!(ctx.input.pins.is_empty());
+
+                processor.set_pins(vec![pin(1, 0)]);
+                diff(&mut processor, &strings);
+                let ctx = diff(&mut processor, &input(&left, &right));
+                assert!(processor.pins().is_empty());
+                assert!(ctx.input.pins.is_empty());
+                assert!(!processor.pins_stale());
+            }
+
+            #[test]
+            fn strings_pins_align_the_strings_until_the_strings_change() {
+                let dir = tempfile::tempdir().unwrap();
+                let strings = strings_input(dir.path(), "aaaa\nbbbb", "xxxx\naaaa\nbbbb");
+                let mut processor = DiffProcessor::default();
+                assert!(!same_row(&diff(&mut processor, &strings), pin(0, 0)));
+
+                processor.set_pins(vec![pin(0, 0)]);
+                let ctx = diff(&mut processor, &strings);
+                assert_eq!(ctx.ignored_pins, None);
+                assert!(same_row(&ctx, pin(0, 0)));
+
+                let extracted_again = strings_input(dir.path(), "aaaa\nbbbb", "xxxx\naaaa\nbbbb");
+                let ctx = diff(&mut processor, &extracted_again);
+                assert_eq!(processor.pins(), [pin(0, 0)]);
+                assert!(same_row(&ctx, pin(0, 0)));
+
+                let longer_minimum = strings_input(dir.path(), "aaaa\nbbbb", "aaaa\nbbbb");
+                let ctx = diff(&mut processor, &longer_minimum);
+                assert!(processor.pins().is_empty());
+                assert!(ctx.input.pins.is_empty());
                 assert!(!processor.pins_stale());
             }
         }

@@ -1316,6 +1316,88 @@ mod tests {
             }
             assert!(failures.is_empty(), "{failures:#?}");
         }
+
+        #[test]
+        fn whole_lines_hide_surplus_matched_lines_with_their_breaks_while_whitespace_counts() {
+            let cases = [
+                (
+                    "a\n#x\n#y\nb\n",
+                    "a\n#p\nb\n",
+                    vec![
+                        vec![(1, 1), (2, 2), (3, -1), (4, 3)],
+                        vec![(1, 1), (2, -1), (3, 2), (4, 3)],
+                    ],
+                    0,
+                ),
+                (
+                    "x();\n    # a\nfoo\n    # b\ny();\n",
+                    "x();\n    # c\nbar\ny();\n",
+                    vec![vec![(1, 1), (2, 2), (3, 3), (4, -1), (5, 4)]],
+                    1,
+                ),
+            ];
+            let line_num = |content: &LineContent| match content {
+                LineContent::Code { line_num, .. } => *line_num,
+                _ => -1,
+            };
+            let has_visible_change = |content: &LineContent| match content {
+                LineContent::Code { tokens, .. } => tokens.iter().any(|(res, _, _)| {
+                    !res.hide_in_diff && !matches!(res.operation, DiffOp::Equal(_))
+                }),
+                _ => false,
+            };
+            let mirrored = cases.iter().map(|(s1, s2, accepted, changed)| {
+                let swapped = accepted
+                    .iter()
+                    .map(|rows| rows.iter().map(|&(l, r)| (r, l)).collect())
+                    .collect();
+                (*s2, *s1, swapped, *changed)
+            });
+            let both_ways = cases.iter().cloned().chain(mirrored);
+            let mut failures = Vec::new();
+            for (s1, s2, accepted, changed) in both_ways {
+                for algorithm in ALGORITHMS {
+                    for ghost_rows in [false, true] {
+                        for regex_whole_lines in [true, false] {
+                            let options = DiffBuilderOptions {
+                                ignore: IgnoreOptions {
+                                    patterns: IgnorePatterns::new("#.*"),
+                                    regex_whole_lines,
+                                    ..Default::default()
+                                },
+                                ghost_rows,
+                                ..Default::default()
+                            };
+                            let h = harness_with(algorithm, s1, s2, options);
+                            let rows: Vec<(i32, i32)> = h
+                                .rows()
+                                .iter()
+                                .map(|row| (line_num(&row.left), line_num(&row.right)))
+                                .collect();
+                            let changed_rows = h
+                                .rows()
+                                .iter()
+                                .filter(|row| {
+                                    has_visible_change(&row.left) || has_visible_change(&row.right)
+                                })
+                                .count();
+                            let ok = if regex_whole_lines {
+                                accepted.contains(&rows) && changed_rows == changed
+                            } else {
+                                changed_rows > changed
+                            };
+                            if !ok {
+                                failures.push(format!(
+                                    "{s1:?} vs {s2:?}, {algorithm:?}, ghosts {ghost_rows}, \
+                                     whole lines {regex_whole_lines}: {rows:?}, {changed_rows} changed"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "{failures:#?}");
+        }
     }
 }
 

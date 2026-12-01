@@ -7,13 +7,19 @@ pub(super) struct PinInput {
     pub(super) error: Option<String>,
     pub(super) notice: Option<PinNotice>,
     pub(super) paths: [UniversalPath; 2],
+    pub(super) strings_min_len: Option<usize>,
 }
 
 impl PinInput {
-    pub(super) fn forget_on_path_change(&mut self, paths: [&UniversalPath; 2]) {
-        if self.paths.each_ref() != paths {
+    pub(super) fn forget_on_lines_change(
+        &mut self,
+        paths: [&UniversalPath; 2],
+        strings_min_len: Option<usize>,
+    ) {
+        if self.paths.each_ref() != paths || self.strings_min_len != strings_min_len {
             *self = Self {
                 paths: paths.map(Clone::clone),
+                strings_min_len,
                 ..Self::default()
             };
         }
@@ -45,12 +51,8 @@ pub(super) fn pending_pin(input: &PinInput) -> Option<(ActiveSide, usize)> {
     }
 }
 
-pub(super) fn side_letter(side: ActiveSide) -> &'static str {
-    ["L", "R"][side as usize]
-}
-
 pub(super) fn line_tag(side: ActiveSide, line: usize) -> String {
-    format!("{}{}", side_letter(side), line + 1)
+    format!("{} #{}", side_name(side), line + 1)
 }
 
 pub(super) fn shown_pins(diff_ctx: &MinimalDiffCtx) -> &[Pin] {
@@ -145,19 +147,19 @@ pub(super) fn pins_ui(
     match pending_pin(input) {
         Some((side, line)) => ui.colored_label(
             PIN_MARKER,
-            format!("Pin {} -> {} ?", line_tag(side, line), side_letter(other(side))),
+            format!("Pin {} -> {} #?", line_tag(side, line), side_name(other(side))),
         ),
         None => ui.label("Pin"),
     };
     let left = ui.add(
         TextEdit::singleline(&mut input.left)
-            .hint_text("L")
-            .desired_width(35.0),
+            .hint_text("left #")
+            .desired_width(45.0),
     );
     let right = ui.add(
         TextEdit::singleline(&mut input.right)
-            .hint_text("R")
-            .desired_width(35.0),
+            .hint_text("right #")
+            .desired_width(45.0),
     );
     if left.changed() || right.changed() {
         input.error = None;
@@ -181,7 +183,11 @@ pub(super) fn pins_ui(
         ui.menu_button(format!("{} pinned", pins.len()), |ui| {
             for (i, pin) in pins.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(format!("{} : {}", pin.source + 1, pin.target + 1));
+                    ui.label(format!(
+                        "{} : {}",
+                        line_tag(ActiveSide::Left, pin.source),
+                        line_tag(ActiveSide::Right, pin.target)
+                    ));
                     if zcommon_ui::common::icon_button(ui, "✖", "Remove pin").clicked() {
                         let mut kept = pins.to_vec();
                         kept.remove(i);
@@ -305,6 +311,32 @@ mod tests {
         assert_eq!(super::pending_pin(&input("12", "x")), None);
         assert_eq!(super::pending_pin(&input("0", "")), None);
         assert_eq!(super::pending_pin(&input("", "")), None);
+    }
+
+    #[test]
+    fn line_tags_name_the_side_and_the_one_based_line() {
+        use crate::ui_egui::active_side::ActiveSide::{Left, Right};
+        assert_eq!(super::line_tag(Left, 11), "left #12");
+        assert_eq!(super::line_tag(Right, 6), "right #7");
+    }
+
+    #[test]
+    fn a_pending_pin_is_forgotten_when_the_strings_view_or_its_minimum_length_changes() {
+        use crate::ui_egui::active_side::ActiveSide::Left;
+        use zdiff::universal_path::UniversalPath;
+        let paths = ["a.bin", "b.bin"].map(|p| UniversalPath::from(std::path::PathBuf::from(p)));
+        let mut input = super::PinInput::default();
+        let mut pending_after = |from: Option<usize>, to: Option<usize>| {
+            input.forget_on_lines_change(paths.each_ref(), from);
+            input.left = "3".to_owned();
+            input.forget_on_lines_change(paths.each_ref(), to);
+            super::pending_pin(&input)
+        };
+        assert_eq!(pending_after(None, None), Some((Left, 2)));
+        assert_eq!(pending_after(Some(4), Some(4)), Some((Left, 2)));
+        assert_eq!(pending_after(None, Some(4)), None);
+        assert_eq!(pending_after(Some(4), None), None);
+        assert_eq!(pending_after(Some(4), Some(5)), None);
     }
 
 }

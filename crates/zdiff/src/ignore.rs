@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use regex::Regex;
 
-use crate::lexer::{RawTokenTrait, TokenKind};
+use crate::{
+    lexer::{RawTokenTrait, TokenKind},
+    myers::split_lines,
+};
 
 /// Diff options that decide line equality: an ignored token is dropped from the line key and
 /// hidden in the rows. Part of the diff stage's input, so changing one recomputes the diff.
@@ -20,6 +23,8 @@ pub struct IgnoreOptions {
     pub patterns: IgnorePatterns,
     #[cfg_attr(feature = "serde", serde(rename = "ignore_regex_enabled"))]
     pub regex_enabled: bool,
+    #[cfg_attr(feature = "serde", serde(rename = "ignore_regex_whole_lines"))]
+    pub regex_whole_lines: bool,
     #[cfg_attr(feature = "serde", serde(rename = "ignore_line_endings"))]
     pub line_endings: bool,
     #[cfg_attr(feature = "serde", serde(rename = "ignore_file_markers"))]
@@ -33,6 +38,7 @@ impl Default for IgnoreOptions {
             comments: false,
             patterns: IgnorePatterns::default(),
             regex_enabled: true,
+            regex_whole_lines: false,
             line_endings: false,
             file_markers: false,
         }
@@ -80,6 +86,9 @@ impl IgnoreOptions {
                 && last.as_ref().kind == TokenKind::Newline
             {
                 flags[tokens.len() - 1] = true;
+            }
+            if patterns_on && self.regex_whole_lines {
+                flag_whole_matched_lines(tokens, matched, &mut flags);
             }
             flags
         };
@@ -244,6 +253,16 @@ fn comment_flags<T: RawTokenTrait>(tokens: &[T]) -> Vec<bool> {
     flags
 }
 
+fn flag_whole_matched_lines<T: RawTokenTrait>(tokens: &[T], matched: &[bool], flags: &mut [bool]) {
+    assert_eq!(matched.len(), tokens.len());
+    for line in split_lines(tokens) {
+        let covered = |i: usize| matched[i] || tokens[i].as_ref().kind.is_whitespace();
+        if line.clone().any(|i| matched[i]) && line.clone().all(covered) {
+            flags[line].fill(true);
+        }
+    }
+}
+
 /// Per token, true when it is dropped from the line key. Both sides empty means no token is
 /// ignored; otherwise each side has one flag per token.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -377,6 +396,25 @@ mod tests {
             ["c"],
             "last line without a line break"
         );
+    }
+
+    #[test]
+    fn whole_lines_ignore_a_line_of_only_matches_and_blanks_with_its_break() {
+        let text = "12\na 12\n  34 56\r\n\n  \n78";
+        let mut options = with_patterns(r"\d+");
+        options.regex_whole_lines = true;
+        let (ignored_tokens, matched_tokens) = ignored(&options, text);
+        assert_eq!(
+            ignored_tokens,
+            ["12", "\n", "12", "  ", "34", " ", "56", "\r\n", "78"]
+        );
+        assert_eq!(matched_tokens, ["12", "12", "34", "56", "78"]);
+
+        options.regex_whole_lines = false;
+        assert_eq!(ignored(&options, text).0, matched_tokens);
+        options.regex_whole_lines = true;
+        options.regex_enabled = false;
+        assert_eq!(ignored(&options, text), (vec![], vec![]));
     }
 
     #[test]
