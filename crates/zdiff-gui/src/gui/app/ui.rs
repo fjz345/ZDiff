@@ -1,6 +1,6 @@
 use super::{
     ZApp,
-    confirm::{FileChange, FileChangePrompt, Prompted},
+    confirm::{FileChange, FileChangePrompt, Prompted, request_merge_save},
     counterpart::run_switch_header_source,
     folder_mode,
     launch::toggle_all_options,
@@ -463,6 +463,15 @@ impl ZApp {
                 },
             );
             self.frame_stats.mark("Pane drawing");
+            if let Some(merge) = &mut self.merge
+                && merge.take_save_click()
+            {
+                let shown = [
+                    app_ctx.file_1.get_full_path(),
+                    app_ctx.file_2.get_full_path(),
+                ];
+                request_merge_save(merge, &mut self.file_change, *confirm_file_changes, shown);
+            }
             if let Some(closing) = close_merge {
                 let merge = self.merge.take().expect("only an open merge closes");
                 self.exit_code.store(merge.exit_code(), Ordering::Relaxed);
@@ -527,6 +536,7 @@ impl ZApp {
                 None => {}
             }
             let mut confirmed_change = None;
+            let mut confirmed_step = None;
             if let Some(revert_request) = *behavior.ctx_file_diff.revert_request {
                 let _scope = frame_stats::scope("Hunk revert");
                 log::debug!(
@@ -568,6 +578,14 @@ impl ZApp {
                 let shown = [app_ctx.file_1.get_full_path(), app_ctx.file_2.get_full_path()];
                 match prompt.show(ctx, shown, confirm_file_changes) {
                     Prompted::Open(prompt) => self.file_change = Some(prompt),
+                    Prompted::Yes(FileChange::RevertStep(step, _)) => confirmed_step = Some(step),
+                    Prompted::Yes(FileChange::MergeSave(output)) => match &mut self.merge {
+                        Some(merge) => merge.request_save(),
+                        None => log::info!(
+                            "Save Merge of {} dropped: no merge is open",
+                            output.display()
+                        ),
+                    },
                     Prompted::Yes(change) => confirmed_change = Some(change),
                     Prompted::Closed => {}
                 }
@@ -681,6 +699,9 @@ impl ZApp {
                     &mut app_ctx.diff_options,
                     &mut app_ctx.word_wrap,
                 );
+            }
+            if let Some(step) = confirmed_step {
+                Self::step_revert(app_ctx, step);
             }
 
             for (_tile_id, tile) in self.tree.tiles.iter() {

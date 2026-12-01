@@ -1,24 +1,45 @@
 use eframe::egui;
+use std::path::PathBuf;
 use zdiff::universal_path::UniversalPath;
 
 use crate::{
-    revert::{PlannedRevert, RevertTarget},
-    ui_egui::diff_pane::revert_texts,
+    revert::{HistoryStep, PlannedRevert, RevertTarget},
+    ui_egui::{diff_pane::revert_texts, merge_pane::MergeView},
 };
 
 pub(super) enum FileChange {
     Revert(RevertTarget, PlannedRevert),
+    RevertStep(HistoryStep, PathBuf),
+    MergeSave(PathBuf),
 }
 
 impl FileChange {
     fn summary(&self) -> (String, String) {
         let (action, path) = match self {
             FileChange::Revert(target, planned) => (revert_texts(*target).0, &planned.path),
+            FileChange::RevertStep(HistoryStep::Undo, path) => ("Undo Revert", path),
+            FileChange::RevertStep(HistoryStep::Redo, path) => ("Redo Revert", path),
+            FileChange::MergeSave(path) => ("Save Merge", path),
         };
         let name = path
             .file_name()
             .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         (format!("{action}: {name}"), path.display().to_string())
+    }
+}
+
+pub(super) fn request_merge_save(
+    merge: &mut MergeView,
+    prompt: &mut Option<FileChangePrompt>,
+    confirm: bool,
+    shown_paths: [UniversalPath; 2],
+) {
+    match merge.loaded_output() {
+        Some(output) if confirm => {
+            let change = FileChange::MergeSave(output.to_path_buf());
+            *prompt = Some(FileChangePrompt::new(change, shown_paths));
+        }
+        _ => merge.request_save(),
     }
 }
 

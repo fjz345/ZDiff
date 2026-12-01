@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use zcommon::history::{HistoryStep, SnapshotHistory};
 use zdiff::universal_path::UniversalPath;
 
@@ -159,13 +161,23 @@ fn file_name(path: &UniversalPath) -> String {
 
 impl ZApp {
     pub(super) fn step_history(app_ctx: &mut AppStateCtx, step: HistoryStep) {
+        if Self::step_unless_revert(app_ctx, step).is_some() {
+            Self::step_revert(app_ctx, step);
+        }
+    }
+
+    pub(super) fn step_unless_revert(
+        app_ctx: &mut AppStateCtx,
+        step: HistoryStep,
+    ) -> Option<PathBuf> {
         app_ctx.observe_history();
         let revert_can_step = app_ctx.revert_history.can_step(step);
         match app_ctx.nav_history.step(step, revert_can_step) {
             Some(Stepped::Revert) => {
-                if Self::step_revert_history(app_ctx, step) {
-                    app_ctx.nav_history.revert_stepped(step);
-                }
+                return app_ctx
+                    .revert_history
+                    .next_path(step)
+                    .map(Path::to_path_buf);
             }
             Some(Stepped::Navigation(snapshot)) => {
                 log::info!(
@@ -176,6 +188,13 @@ impl ZApp {
                 app_ctx.apply_nav(*snapshot);
             }
             None => log::info!("{step:?}: nothing to step"),
+        }
+        None
+    }
+
+    pub(super) fn step_revert(app_ctx: &mut AppStateCtx, step: HistoryStep) {
+        if Self::step_revert_history(app_ctx, step) {
+            app_ctx.nav_history.revert_stepped(step);
         }
     }
 }

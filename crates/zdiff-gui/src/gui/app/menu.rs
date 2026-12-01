@@ -340,8 +340,8 @@ impl ZApp {
                             );
                         ui.checkbox(confirm_file_changes, "Confirm File Changes")
                             .on_hover_text(
-                                "A hunk revert asks Yes or No before it writes the file; off \
-                             writes at once",
+                                "A hunk revert, its undo or redo and a merge save ask Yes or No \
+                             before they write the file; off writes at once",
                             );
                         ui.checkbox(remember_last_paths, "Reopen Last Files and Folders")
                             .on_hover_text(
