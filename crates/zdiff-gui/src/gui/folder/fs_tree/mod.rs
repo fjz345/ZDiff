@@ -69,8 +69,8 @@ mod table;
 mod tests;
 
 pub(crate) use cells::{
-    RowMenuCtx, apply_cursor_request, left_else_right, open_picked_diff, paint_pick_outline,
-    picked_file, row_context_menu,
+    RowMenuCtx, apply_cursor_request, left_else_right, open_on_double_click, open_on_key,
+    open_picked_diff, paint_pick_outline, picked_file, row_context_menu,
 };
 use cells::*;
 pub use look::*;

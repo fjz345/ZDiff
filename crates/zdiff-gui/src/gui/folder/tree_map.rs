@@ -19,8 +19,8 @@ use crate::folder::{
     folder_keymap::FolderAction,
     fs_tree::{
         DiffState, FileSystemView, FolderRole, RowMenuCtx, RowsId, VisibleRowTwoFolderDiff,
-        apply_cursor_request, left_else_right, open_picked_diff, paint_pick_outline,
-        row_context_menu,
+        apply_cursor_request, left_else_right, open_on_double_click, open_on_key, open_picked_diff,
+        paint_pick_outline, row_context_menu,
     },
     open_file::OpenFileSettings,
     roots::Side,
@@ -511,6 +511,7 @@ pub struct MapCtx<'a> {
     pub open_keys: Option<&'a Keymap<FolderAction>>,
     pub cursor: &'a mut TreeCursor,
     pub keyboard_taken: bool,
+    pub actions: &'a [FolderAction],
 }
 
 #[derive(PartialEq)]
@@ -605,6 +606,7 @@ impl TreeMap {
             open_keys,
             cursor,
             keyboard_taken,
+            actions,
         } = ctx;
         let tool_message_before = tool_message.clone();
         if self
@@ -646,7 +648,8 @@ impl TreeMap {
                      or by its likeness while the L toggle is on. \
                      Shows what the tree shows: filters and find apply. \
                      Hover a differing file to see where it differs.\n\
-                     Click selects, double-click opens the diff, a folder click zooms in, \
+                     Click selects, double-click opens the diff or a one-sided file, \
+                     a folder click zooms in, \
                      Backspace or mouse back zooms out. Right-click for the tree's row menu, \
                      {} picks a file to diff.\n\
                      Scroll zooms about the pointer and drag pans; middle-click or Fit \
@@ -851,8 +854,37 @@ impl TreeMap {
                 }
             }
         }
-        if let Some(node) = open {
-            request(CursorRequest::Open(tree.path(rows, node).to_owned()));
+        let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+        if let Some(entry) = open.and_then(|node| tree.nodes[node].row).map(|row| &rows[row]) {
+            let side = left_else_right(entry);
+            *tool_message = open_on_double_click(views, entry, side, diff_tool_config, open_file);
+        }
+        for &action in actions {
+            *tool_message = match action {
+                FolderAction::OpenDiff if let Some(pair) = compare_picks.pair() => {
+                    open_picked_diff(views, &pair, diff_tool_config)
+                }
+                FolderAction::OpenDiff | FolderAction::OpenFile => {
+                    let entry = cursor
+                        .rel_path()
+                        .and_then(|at| rows.iter().find(|row| row.rel_path == at));
+                    let Some(entry) = entry.filter(|entry| !entry.is_dir) else {
+                        continue;
+                    };
+                    open_on_key(action, views, entry, diff_tool_config, open_file)
+                }
+                FolderAction::NextDiff
+                | FolderAction::PrevDiff
+                | FolderAction::Refresh
+                | FolderAction::Find
+                | FolderAction::KeepThis
+                | FolderAction::NextGroup
+                | FolderAction::PrevGroup
+                | FolderAction::OpenDiffTools
+                | FolderAction::ToggleDiffMode
+                | FolderAction::Export
+                | FolderAction::ToggleMap => continue,
+            };
         }
         let menu_choice = menu_choice.unwrap_or_default();
         if let Some(edit) = menu_choice.pair_edit {
@@ -1539,6 +1571,7 @@ mod tests {
         likeness: bool,
         time: f64,
         modifiers: egui::Modifiers,
+        actions: Vec<FolderAction>,
     }
 
     impl MapHarness {
@@ -1598,6 +1631,7 @@ mod tests {
                 likeness: false,
                 time: 0.0,
                 modifiers: egui::Modifiers::NONE,
+                actions: Vec::new(),
             }
         }
 
@@ -1631,6 +1665,7 @@ mod tests {
                             open_keys: None,
                             cursor: &mut self.cursor,
                             keyboard_taken: false,
+                            actions: &self.actions,
                         },
                     );
                 });

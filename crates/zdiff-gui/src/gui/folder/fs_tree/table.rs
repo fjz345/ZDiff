@@ -165,11 +165,7 @@ pub fn draw_ui_folder_tree(
                     continue;
                 };
                 let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
-                *tool_message = if *action == FolderAction::OpenDiff {
-                    on_row_item_clicked(views[0], views[1], entry, diff_tool_config)
-                } else {
-                    open_row_file(views, entry, left_else_right(entry), open_file)
-                };
+                *tool_message = open_on_key(*action, views, entry, diff_tool_config, open_file);
                 continue;
             }
             FolderAction::Refresh

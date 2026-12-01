@@ -272,6 +272,7 @@ impl PathDiffPane {
                     open_keys: Some(ctx.keymap),
                     cursor: &mut self.cursor,
                     keyboard_taken: ctx.keyboard_taken,
+                    actions: ctx.actions,
                 },
             );
             return;

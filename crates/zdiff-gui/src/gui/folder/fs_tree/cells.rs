@@ -195,6 +195,35 @@ pub(crate) fn left_else_right(entry: &VisibleRowTwoFolderDiff) -> usize {
     usize::from(entry.diff_state.first().is_none())
 }
 
+pub(crate) fn open_on_double_click(
+    views: [Option<&FileSystemView>; 2],
+    entry: &VisibleRowTwoFolderDiff,
+    side: usize,
+    config: &DiffToolConfig,
+    settings: &OpenFileSettings,
+) -> Option<ToolMessage> {
+    let one_sided = entry.diff_state.first().is_none() || entry.diff_state.second().is_none();
+    if one_sided && settings.double_click_opens_file {
+        open_row_file(views, entry, side, settings)
+    } else {
+        on_row_item_clicked(views[0], views[1], entry, config)
+    }
+}
+
+pub(crate) fn open_on_key(
+    action: FolderAction,
+    views: [Option<&FileSystemView>; 2],
+    entry: &VisibleRowTwoFolderDiff,
+    config: &DiffToolConfig,
+    settings: &OpenFileSettings,
+) -> Option<ToolMessage> {
+    if action == FolderAction::OpenDiff {
+        on_row_item_clicked(views[0], views[1], entry, config)
+    } else {
+        open_row_file(views, entry, left_else_right(entry), settings)
+    }
+}
+
 pub(super) fn open_row_file(
     views: [Option<&FileSystemView>; 2],
     entry: &VisibleRowTwoFolderDiff,
@@ -746,16 +775,8 @@ pub(super) fn render_side_cell(
         column.paint(ui, stats[side], dimmed);
         ui.set_clip_rect(clip.with_max_x(clip.right() - column.width()));
     }
-    let open_diff = || on_row_item_clicked(views[0], views[1], entry, diff_tool_config);
-    let open_this_file = || open_row_file(views, entry, side, open_file);
-    let one_sided = ids.contains(&None);
-    let double_click_open = || {
-        if one_sided && open_file.double_click_opens_file {
-            open_this_file()
-        } else {
-            open_diff()
-        }
-    };
+    let double_click_open =
+        || open_on_double_click(views, entry, side, diff_tool_config, open_file);
     let mut select = false;
     let mut toggle = false;
     let label = render_diff_side(
