@@ -68,7 +68,10 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use cells::{apply_cursor_request, picked_file};
+pub(crate) use cells::{
+    RowMenuCtx, apply_cursor_request, left_else_right, open_picked_diff, paint_pick_outline,
+    picked_file, row_context_menu,
+};
 use cells::*;
 pub use look::*;
 pub use state::*;

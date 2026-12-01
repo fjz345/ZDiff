@@ -1402,6 +1402,36 @@ fn a_marked_file_the_state_filter_hides_still_pairs_from_the_other_side() {
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
 }
 
+fn show_map(ctx: &egui::Context, app: &mut ZApp) {
+    frame_texts(ctx, app, key_press(egui::Key::M, CTRL));
+    frame_texts(ctx, app, Vec::new());
+}
+
+#[test]
+fn the_map_row_menu_opens_the_diff_or_the_file_and_pairs_like_the_tree() {
+    let dirs = a_txt_pair_dirs();
+    let only_right = UniversalPath::Local(dirs[1].path().join(FOLDER_NAMES[1]));
+    for (cell, item, expected) in [
+        ("a.txt", "Open Diff", sides_at(&dirs, "a.txt")),
+        ("+ only_right.txt", "Open File", [UniversalPath::default(), only_right]),
+    ] {
+        let (ctx, mut app) = shown_folder_app(&dirs);
+        show_map(&ctx, &mut app);
+        row_menu_item(&ctx, &mut app, cell, item);
+        assert_eq!(sides(&mut app), expected, "{item}");
+    }
+
+    let dirs = renamed_pair_dirs();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let paired_rows = (app.folder.title_counts().parse::<usize>().unwrap() - 1).to_string();
+    show_map(&ctx, &mut app);
+    row_menu_item(&ctx, &mut app, "\u{2212} renamed_long_name.txt", "Mark for Pairing");
+    row_menu_item(&ctx, &mut app, "+ b.txt", "Pair With renamed_long_name.txt");
+    frames_until(&ctx, &mut app, "paired the two files", |app, _| {
+        app.folder.title_counts() == paired_rows
+    });
+}
+
 fn ctrl_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2) {
     frame_texts(ctx, app, vec![egui::Event::PointerMoved(pos)]);
     let mut frame = eframe::Frame::_new_kittest();

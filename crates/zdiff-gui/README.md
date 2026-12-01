@@ -106,6 +106,7 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - A thin bar on a differing file shows the smaller side's share of the larger one
     - Hover shows the path, both sizes (a file's with its modification time), the state and the likeness, and for a differing file on disk where the pair differs (the likeness tooltip's map: changed lines per side, changed bytes or the image difference; Similar pairs once compared); click selects (the tree follows), double-click opens the diff
     - Click a folder to zoom in; the breadcrumb, Backspace or the mouse back button zoom out (over a zoomed-in map the back button zooms out instead of going back)
+    - Right-click a box for the tree's row menu (Open Diff, Open File, the folder items, Show in Explorer, Copy Path, pairing and picks), for its left side or its only side; the right-click selects it without zooming. Ctrl+Click picks a file as in the tree, with the same dashed outline
     - Scroll (or Ctrl+scroll, pinch) zooms about the pointer, so boxes merged into `+N` and closed folders open up into named boxes; drag pans a zoomed map; middle-click, the Fit button, Backspace or the mouse back button show the whole folder again, and every folder change starts fitted
 * Duplicates view (Ctrl+Shift+D toggles it with the folder diff): finds duplicate files in the left folder
     - Size collisions hashed in the background, with progress and Cancel
