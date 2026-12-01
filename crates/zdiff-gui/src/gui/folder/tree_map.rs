@@ -4,6 +4,7 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 use zcommon_ui::{
+    keymap::Keymap,
     likeness::{percent, ratio_color},
     style_window::role_color,
 };
@@ -13,15 +14,21 @@ use zdiff_folder::{
 };
 
 use crate::folder::{
+    compare_picks::{ComparePicks, Pick, PickEdit, pick_key_text},
+    file_pairs::{FilePairs, Pairing},
+    folder_keymap::FolderAction,
     fs_tree::{
-        DiffState, FileSystemView, FolderRole, RowsId, VisibleRowTwoFolderDiff,
-        apply_cursor_request,
+        DiffState, FileSystemView, FolderRole, RowMenuCtx, RowsId, VisibleRowTwoFolderDiff,
+        apply_cursor_request, left_else_right, open_on_double_click, open_on_key, open_picked_diff,
+        paint_pick_outline, row_context_menu,
     },
+    open_file::OpenFileSettings,
     roots::Side,
     status_line::ToolMessage,
     tree_compare::TreeCompare,
     tree_cursor::{CursorRequest, TreeCursor},
     tree_likeness::{LikenessCell, PreviewPair, likeness_cell, preview_ui},
+    tree_menu::{RootRequests, apply_row_action},
     tree_tolerance::SideMeta,
 };
 use crate::meta_text::{meta_line, size_text};
@@ -496,9 +503,15 @@ pub struct MapCtx<'a> {
     pub likeness: bool,
     pub compare: &'a TreeCompare,
     pub diff_tool_config: &'a DiffToolConfig,
+    pub open_file: &'a OpenFileSettings,
     pub tool_message: &'a mut Option<ToolMessage>,
+    pub root_requests: &'a mut RootRequests,
+    pub file_pairs: &'a mut FilePairs,
+    pub compare_picks: &'a mut ComparePicks,
+    pub open_keys: Option<&'a Keymap<FolderAction>>,
     pub cursor: &'a mut TreeCursor,
     pub keyboard_taken: bool,
+    pub actions: &'a [FolderAction],
 }
 
 #[derive(PartialEq)]
@@ -566,6 +579,7 @@ pub struct TreeMap {
     view: MapView,
     tree: Option<((RowsId, bool), MapTree)>,
     cells: Option<(LayoutKey, Vec<MapCell>)>,
+    menu_row: Option<String>,
 }
 
 impl TreeMap {
@@ -584,10 +598,17 @@ impl TreeMap {
             likeness,
             compare,
             diff_tool_config,
+            open_file,
             tool_message,
+            root_requests,
+            file_pairs,
+            compare_picks,
+            open_keys,
             cursor,
             keyboard_taken,
+            actions,
         } = ctx;
+        let tool_message_before = tool_message.clone();
         if self
             .tree
             .as_ref()
@@ -605,7 +626,7 @@ impl TreeMap {
 
         let mut zoom = None;
         let mut fit = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (i, node) in tree.ancestors(root).into_iter().enumerate() {
                 if i > 0 {
                     ui.weak("›");
@@ -622,24 +643,29 @@ impl TreeMap {
             let shown = &tree.nodes[root];
             let [left, right] = shown.sizes.map(size_text);
             ui.weak(format!("{} files, {left} | {right}", shown.files))
-                .on_hover_text(
+                .on_hover_text(format!(
                     "Each box is a file sized by its larger side, colored by its diff state, \
                      or by its likeness while the L toggle is on. \
                      Shows what the tree shows: filters and find apply. \
                      Hover a differing file to see where it differs.\n\
-                     Click selects, double-click opens the diff, a folder click zooms in, \
-                     Backspace or mouse back zooms out.\n\
+                     Click selects, double-click opens the diff or a one-sided file, \
+                     a folder click zooms in, \
+                     Backspace or mouse back zooms out. Right-click for the tree's row menu, \
+                     {} picks a file to diff.\n\
                      Scroll zooms about the pointer and drag pans; middle-click or Fit \
                      shows the whole folder again.",
-                );
-            if likeness {
-                likeness_legend(ui);
-            }
+                    pick_key_text(ui.ctx())
+                ));
             if !self.view.is_fit() {
                 fit = ui
                     .small_button("Fit")
                     .on_hover_text("Show the whole folder (middle-click, Backspace)")
                     .clicked();
+            }
+            if likeness {
+                likeness_legend(ui);
+            } else {
+                state_legend(ui);
             }
         });
         if let Some(node) = zoom {
@@ -699,6 +725,14 @@ impl TreeMap {
         for cell in cells {
             look.paint(&painter, tree, rows, cell);
         }
+        if !compare_picks.is_empty() {
+            for cell in cells.iter().filter(|cell| cell.kind == CellKind::File) {
+                let entry = tree.nodes[cell.node].row.map(|row| &rows[row]);
+                if entry.is_some_and(|entry| is_picked(compare_picks, entry)) {
+                    paint_pick_outline(&painter, cell.rect);
+                }
+            }
+        }
         let selected = cursor.rel_path().and_then(|at| {
             cells.iter().position(|cell| {
                 !matches!(cell.kind, CellKind::Rest { .. }) && tree.path(rows, cell.node) == at
@@ -711,16 +745,29 @@ impl TreeMap {
             painter.rect_stroke(cells[i].rect, 0.0, look.hovered, StrokeKind::Inside);
         }
 
-        let (mut select, mut open) = (None, None);
-        let clicked = response
-            .clicked()
-            .then(|| response.interact_pointer_pos())
-            .flatten()
-            .and_then(|pos| cell_at(cells, pos));
-        if let Some(i) = clicked {
+        let (mut select, mut open, mut toggles) = (None, None, Vec::new());
+        let cell_under = |clicked: bool| {
+            clicked
+                .then(|| response.interact_pointer_pos())
+                .flatten()
+                .and_then(|pos| cell_at(cells, pos))
+        };
+        let picking = ui.input(|i| i.modifiers.command);
+        if let Some(i) = hovered
+            && !picking
+            && click_zooms(cells[i], root)
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
+        }
+        if let Some(i) = cell_under(response.clicked()) {
             let cell = cells[i];
-            // The first click of a double click already acted, maybe on a layout it zoomed away.
-            if response.double_clicked() {
+            if picking {
+                let entry = tree.nodes[cell.node].row.map(|row| &rows[row]);
+                if let Some(entry) = entry.filter(|_| cell.kind == CellKind::File) {
+                    toggles = click_toggles(compare_picks, entry);
+                }
+            } else if response.double_clicked() {
+                // The first click of a double click already acted, maybe on a layout it zoomed away.
                 let selected_file =
                     cell.kind == CellKind::File && cursor.is_at(tree.path(rows, cell.node));
                 open = selected_file.then_some(cell.node);
@@ -734,6 +781,46 @@ impl TreeMap {
                     CellKind::Rest { .. } => zoom = (cell.node != root).then_some(cell.node),
                 }
             }
+        }
+        if let Some(i) = cell_under(response.secondary_clicked()) {
+            let cell = cells[i];
+            let has_row =
+                !matches!(cell.kind, CellKind::Rest { .. }) && tree.nodes[cell.node].row.is_some();
+            self.menu_row = has_row.then(|| tree.path(rows, cell.node).to_owned());
+            if has_row {
+                select = Some(cell.node);
+            }
+        }
+        // Kept by path: the menu's click comes frames later, with the pointer off the cell.
+        let menu_entry = self
+            .menu_row
+            .as_deref()
+            .and_then(|path| rows.iter().find(|row| row.rel_path == path));
+        let mut menu_choice = None;
+        if let Some(entry) = menu_entry {
+            // A menu per row, so a right-click on another cell moves it instead of closing it.
+            let mut row_response = response.clone();
+            row_response.id = response.id.with(&entry.rel_path);
+            let one_sided_files = file_pairs.one_sided_files();
+            let menu = RowMenuCtx {
+                views: [file_system_1_view.as_ref(), file_system_2_view.as_ref()],
+                entry,
+                side: left_else_right(entry),
+                diff_tool_config,
+                open_file,
+                pairing: Some(Pairing {
+                    one_sided_files: &one_sided_files,
+                    marked: file_pairs.marked(),
+                }),
+                picks: Some(compare_picks),
+                open_keys,
+            };
+            menu_choice = Some(row_context_menu(&row_response, &menu, tool_message, None));
+            if !row_response.context_menu_opened() {
+                self.menu_row = None;
+            }
+        } else {
+            self.menu_row = None;
         }
         let back = (!keyboard_taken && ui.input(|i| i.key_pressed(egui::Key::Backspace)))
             || (response.hovered()
@@ -777,12 +864,101 @@ impl TreeMap {
                 }
             }
         }
-        if let Some(node) = open {
-            request(CursorRequest::Open(tree.path(rows, node).to_owned()));
-            // The status line was drawn before this pane.
+        let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+        if let Some(entry) = open.and_then(|node| tree.nodes[node].row).map(|row| &rows[row]) {
+            let side = left_else_right(entry);
+            *tool_message = open_on_double_click(views, entry, side, diff_tool_config, open_file);
+        }
+        for &action in actions {
+            *tool_message = match action {
+                FolderAction::OpenDiff if let Some(pair) = compare_picks.pair() => {
+                    open_picked_diff(views, &pair, diff_tool_config)
+                }
+                FolderAction::OpenDiff | FolderAction::OpenFile => {
+                    let entry = cursor
+                        .rel_path()
+                        .and_then(|at| rows.iter().find(|row| row.rel_path == at));
+                    let Some(entry) = entry.filter(|entry| !entry.is_dir) else {
+                        continue;
+                    };
+                    open_on_key(action, views, entry, diff_tool_config, open_file)
+                }
+                FolderAction::NextDiff
+                | FolderAction::PrevDiff
+                | FolderAction::Refresh
+                | FolderAction::Find
+                | FolderAction::KeepThis
+                | FolderAction::NextGroup
+                | FolderAction::PrevGroup
+                | FolderAction::OpenDiffTools
+                | FolderAction::ToggleDiffMode
+                | FolderAction::Export
+                | FolderAction::ToggleMap => continue,
+            };
+        }
+        let menu_choice = menu_choice.unwrap_or_default();
+        if let Some(edit) = menu_choice.pair_edit {
+            file_pairs.request(edit);
+        }
+        let pick_edits: Vec<PickEdit> = match menu_choice.pick_edit {
+            Some(edit) => vec![edit],
+            None => toggles.into_iter().map(PickEdit::Toggle).collect(),
+        };
+        if !pick_edits.is_empty() {
+            ui.ctx().request_repaint();
+        }
+        for edit in pick_edits {
+            if let Some(pair) = compare_picks.apply(edit) {
+                let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+                *tool_message = open_picked_diff(views, &pair, diff_tool_config);
+            }
+        }
+        if let Some(action) = menu_choice.action {
+            apply_row_action(ui.ctx(), action, root_requests);
+        }
+        // The status line was drawn before this pane.
+        if *tool_message != tool_message_before {
             ui.ctx().request_repaint();
         }
     }
+}
+
+fn click_zooms(cell: MapCell, root: usize) -> bool {
+    match cell.kind {
+        CellKind::File => false,
+        CellKind::Folder { .. } | CellKind::Closed => true,
+        CellKind::Rest { .. } => cell.node != root,
+    }
+}
+
+fn click_toggles(picks: &ComparePicks, entry: &VisibleRowTwoFolderDiff) -> Vec<Pick> {
+    let mut sides: Vec<usize> = picked_sides(picks, entry).collect();
+    if sides.is_empty() {
+        sides.push(left_else_right(entry));
+    }
+    sides
+        .into_iter()
+        .map(|side| Pick {
+            side: [Side::Folder1, Side::Folder2][side],
+            rel_path: entry.side_rel_path(side).to_owned(),
+        })
+        .collect()
+}
+
+fn picked_sides(
+    picks: &ComparePicks,
+    entry: &VisibleRowTwoFolderDiff,
+) -> impl Iterator<Item = usize> {
+    let ids = [entry.diff_state.first(), entry.diff_state.second()];
+    [Side::Folder1, Side::Folder2]
+        .into_iter()
+        .enumerate()
+        .filter(move |&(i, side)| ids[i].is_some() && picks.is_picked(side, entry.side_rel_path(i)))
+        .map(|(i, _)| i)
+}
+
+fn is_picked(picks: &ComparePicks, entry: &VisibleRowTwoFolderDiff) -> bool {
+    picked_sides(picks, entry).next().is_some()
 }
 
 fn file_sizes(views: [Option<&FileSystemView>; 2], state: &DiffState) -> [u64; 2] {
@@ -803,6 +979,7 @@ struct Look {
     bg: Color32,
     text: Color32,
     weak: Color32,
+    size: Color32,
     roles: [Color32; CellState::ALL.len()],
     selected: Stroke,
     hovered: Stroke,
@@ -819,6 +996,7 @@ impl Look {
             bg: visuals.extreme_bg_color,
             text: visuals.strong_text_color(),
             weak: visuals.weak_text_color(),
+            size: visuals.strong_text_color().gamma_multiply(0.7),
             roles: CellState::ALL.map(|state| role_color(ui.ctx(), state.role())),
             selected: Stroke::new(2.0, visuals.selection.stroke.color),
             hovered: Stroke::new(1.0, visuals.strong_text_color()),
@@ -878,7 +1056,7 @@ impl Look {
                     self.text(painter, shown, &name, self.text);
                     if shown.height() >= 2.0 * self.line + 4.0 {
                         let below = shown.with_min_y(shown.min.y + self.line);
-                        self.text(painter, below, &size_text(size), self.weak);
+                        self.text(painter, below, &size_text(size), self.size);
                     }
                 }
             }
@@ -894,7 +1072,7 @@ impl Look {
                     let name_x = strip.min.x.max(painter.clip_rect().min.x);
                     let after = strip.with_min_x(name_x + width + 6.0);
                     let size = node.sizes[0].max(node.sizes[1]);
-                    self.text(painter, after, &size_text(size), self.weak);
+                    self.text(painter, after, &size_text(size), self.size);
                 }
             }
             CellKind::Rest { count } => {
@@ -1017,6 +1195,31 @@ fn row_ratio(
         LikenessCell::Same => Some(1.0),
         LikenessCell::Known(likeness) => likeness.ratio(),
         LikenessCell::Waiting | LikenessCell::Empty => None,
+    }
+}
+
+fn state_legend(ui: &mut egui::Ui) {
+    const GAP: f32 = 3.0;
+    let bg = ui.visuals().extreme_bg_color;
+    let text_color = ui.visuals().weak_text_color();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let side = ui.text_style_height(&egui::TextStyle::Small);
+    for state in CellState::ALL {
+        if state == CellState::Pending {
+            continue;
+        }
+        let text = format!("{}{}", state.name_prefix(), state.label());
+        let galley = ui.painter().layout_no_wrap(text, font.clone(), text_color);
+        // One widget per entry, so the wrapped row breaks between entries.
+        let size = vec2(side + GAP + galley.size().x, galley.size().y.max(side));
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let swatch = Rect::from_center_size(pos2(rect.left() + side / 2.0, rect.center().y), vec2(side, side));
+        let color = role_color(ui.ctx(), state.role());
+        let painter = ui.painter();
+        painter.rect_filled(swatch, 0.0, bg.lerp_to_gamma(color, state.fill_strength()));
+        painter.rect_stroke(swatch, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+        let text_at = pos2(swatch.right() + GAP, rect.center().y - galley.size().y / 2.0);
+        painter.galley(text_at, galley, text_color);
     }
 }
 
@@ -1425,9 +1628,15 @@ mod tests {
         ctx: egui::Context,
         compare: TreeCompare,
         config: DiffToolConfig,
+        open_file: OpenFileSettings,
         message: Option<ToolMessage>,
+        root_requests: RootRequests,
+        file_pairs: FilePairs,
+        picks: ComparePicks,
         likeness: bool,
         time: f64,
+        modifiers: egui::Modifiers,
+        actions: Vec<FolderAction>,
     }
 
     impl MapHarness {
@@ -1479,9 +1688,15 @@ mod tests {
                     default_tool: "Missing".to_string(),
                     mark_undiffable: false,
                 },
+                open_file: OpenFileSettings::default(),
                 message: None,
+                root_requests: RootRequests::default(),
+                file_pairs: FilePairs::default(),
+                picks: ComparePicks::default(),
                 likeness: false,
                 time: 0.0,
+                modifiers: egui::Modifiers::NONE,
+                actions: Vec::new(),
             }
         }
 
@@ -1490,6 +1705,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
                 time: Some(self.time),
+                modifiers: self.modifiers,
                 events,
                 ..Default::default()
             };
@@ -1506,9 +1722,15 @@ mod tests {
                             likeness: self.likeness,
                             compare: &self.compare,
                             diff_tool_config: &self.config,
+                            open_file: &self.open_file,
                             tool_message: &mut self.message,
+                            root_requests: &mut self.root_requests,
+                            file_pairs: &mut self.file_pairs,
+                            compare_picks: &mut self.picks,
+                            open_keys: None,
                             cursor: &mut self.cursor,
                             keyboard_taken: false,
+                            actions: &self.actions,
                         },
                     );
                 });
@@ -1547,11 +1769,12 @@ mod tests {
         }
 
         fn clicks_at(&mut self, pos: Pos2, button: egui::PointerButton, count: usize) {
+            let modifiers = self.modifiers;
             let event = |pressed| egui::Event::PointerButton {
                 pos,
                 button,
                 pressed,
-                modifiers: egui::Modifiers::NONE,
+                modifiers,
             };
             self.frame(vec![egui::Event::PointerMoved(pos)]);
             for _ in 0..count {
@@ -1740,6 +1963,56 @@ mod tests {
         map.frame(vec![backspace]);
         assert_eq!(map.map.zoom, "");
         assert_eq!(map.cursor, TreeCursor::at("a/sub/y.txt"));
+    }
+
+    #[test]
+    fn a_right_click_selects_without_zooming_and_a_ctrl_click_picks_a_file_without_selecting() {
+        let mut map = MapHarness::new(&[("a/x.txt", 3000), ("a/y.txt", 1000), ("b.bin", 4000)]);
+        map.frame(Vec::new());
+
+        let folder = map.point_on("a");
+        map.clicks_at(folder, egui::PointerButton::Secondary, 1);
+        assert_eq!(map.cursor, TreeCursor::at("a"));
+        assert_eq!(map.map.zoom, "");
+        assert_eq!(map.map.menu_row.as_deref(), Some("a"));
+        let file = map.point_on("a/y.txt");
+        map.clicks_at(file, egui::PointerButton::Secondary, 1);
+        assert_eq!(map.cursor, TreeCursor::at("a/y.txt"));
+        assert_eq!(map.map.menu_row.as_deref(), Some("a/y.txt"));
+
+        map.modifiers = egui::Modifiers::COMMAND;
+        map.click("b.bin");
+        map.click("a");
+        assert_eq!(map.cursor, TreeCursor::at("a/y.txt"));
+        assert_eq!(map.map.zoom, "", "a folder is not picked or zoomed into");
+        assert!(map.picks.is_picked(Side::Folder1, "b.bin"));
+        assert_eq!(map.message, None);
+        map.click("b.bin");
+        assert!(map.picks.is_empty());
+    }
+
+    #[test]
+    fn a_ctrl_click_on_an_outlined_box_unpicks_whichever_sides_are_picked() {
+        let mut map = MapHarness::new(&[("x.txt", 3000), ("y.txt", 1000)]);
+        let pick = |side| Pick {
+            side,
+            rel_path: "x.txt".to_owned(),
+        };
+        map.frame(Vec::new());
+        map.modifiers = egui::Modifiers::COMMAND;
+
+        map.picks.toggle(pick(Side::Folder2));
+        map.click("x.txt");
+        assert!(map.picks.is_empty(), "the right side, picked in the tree");
+
+        map.picks.toggle(pick(Side::Folder1));
+        map.picks.toggle(pick(Side::Folder2));
+        map.click("x.txt");
+        assert!(map.picks.is_empty(), "both sides");
+
+        map.click("x.txt");
+        assert!(map.picks.is_picked(Side::Folder1, "x.txt"));
+        assert!(!map.picks.is_picked(Side::Folder2, "x.txt"));
     }
 
     #[test]

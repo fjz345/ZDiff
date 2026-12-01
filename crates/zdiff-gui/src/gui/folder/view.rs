@@ -30,19 +30,22 @@ use zdiff_folder::{
 };
 
 use crate::folder::{
+    compare_picks::ComparePicks,
     duplicate_files_pane::DuplicateFilesPane,
     export::{folder_diff_report, save_report},
     file_pairs::FilePairs,
     folder_keymap::{self, FolderAction},
-    fs_tree::{FileSystemView, RowsId, VisibleRowTwoFolderDiff, apply_blueprint_results},
+    fs_tree::{
+        FileSystemView, RowsId, VisibleRowTwoFolderDiff, apply_blueprint_results, picked_file,
+    },
     open_file::{self, OpenFileSettings},
     panes::{PathDiffView, TreeBehavior, ViewChoice},
     path_diff_pane::{FilterPresets, PathDiffPane},
     revision_open,
     roots::Side,
     status_line::{
-        RowCounts, ScanSummary, ToolMessage, count_rows, counts_text, ui_status_summary,
-        ui_tool_message,
+        RowCounts, ScanSummary, ToolMessage, count_rows, counts_text, ui_compare_picks,
+        ui_status_summary, ui_tool_message,
     },
     tools_window::ToolsWindow,
     tree_compare::{CompareUpdate, PairLikeness, TreeCompare, patch_row_states},
@@ -117,6 +120,8 @@ pub struct FolderState {
     two_folder_diff_rows_pairs: u64,
     #[serde(skip)]
     file_pairs: FilePairs,
+    #[serde(skip)]
+    compare_picks: ComparePicks,
     #[serde(default)]
     keep_file_pairs: bool,
     #[serde(skip)]
@@ -248,6 +253,12 @@ impl FolderState {
                     );
                     // Pairing also reaches the files the state filter and find hide.
                     self.file_pairs.set_one_sided_files(rows);
+                    let views = [
+                        self.file_system_model_1_view.as_ref(),
+                        self.file_system_model_2_view.as_ref(),
+                    ];
+                    self.compare_picks
+                        .retain(|pick| picked_file(views, pick).is_some());
                     // Rows still waiting on a compare or blueprint check get patched in place.
                     if built && !self.tree_compare.is_comparing() && !self.blueprints_pending() {
                         let bytes = built_rows_bytes(rows);
@@ -477,14 +488,16 @@ impl FolderState {
         }
     }
 
-    fn ui_status_rows_bottom_up(&mut self, ui: &mut egui::Ui) -> bool {
+    fn ui_status_rows_bottom_up(&mut self, ui: &mut egui::Ui, swapped: bool) -> bool {
         let working = self.file_system_1_scan.is_scanning()
             || self.file_system_2_scan.is_scanning()
             || self.tree_compare.is_comparing();
+        let diff_key = self.keymap.first_shortcut_text(FolderAction::OpenDiff);
         let shown =
             self.file_system_model_1_view.is_some() || self.file_system_model_2_view.is_some();
         if working {
             ui_tool_message(ui, self.tool_message.as_ref());
+            ui_compare_picks(ui, &self.compare_picks, swapped, diff_key.as_deref());
             ui_compare_progress(ui, &mut self.tree_compare);
             ui_scan_progress(ui, Side::Folder2, &mut self.file_system_2_scan);
             ui_scan_progress(ui, Side::Folder1, &mut self.file_system_1_scan);
@@ -502,6 +515,7 @@ impl FolderState {
                 .as_ref()
                 .and(self.row_counts.as_ref().map(|(_, counts)| counts));
             ui_tool_message(ui, self.tool_message.as_ref());
+            ui_compare_picks(ui, &self.compare_picks, swapped, diff_key.as_deref());
             ui_status_summary(
                 ui,
                 row_counts,
@@ -1018,6 +1032,9 @@ impl FolderView {
                 changed = true;
             }
         }
+        if changed {
+            self.state.compare_picks.clear();
+        }
         if changed && !self.state.keep_file_pairs {
             self.state.file_pairs.clear();
         }
@@ -1202,6 +1219,7 @@ impl FolderPanes {
             tolerance: &mut app_ctx.tolerance,
             tree_compare: &app_ctx.tree_compare,
             file_pairs: &mut app_ctx.file_pairs,
+            compare_picks: &mut app_ctx.compare_picks,
             find: &mut find_view,
             path_diff_view: &mut path_diff_view,
             keyboard_taken: self.polled.keyboard_taken,
@@ -1262,9 +1280,16 @@ impl FolderPanes {
             let _scope = frame_stats::scope("Find popup");
             self.show_find(ctx, app_ctx);
         }
+        if !self.polled.keyboard_taken
+            && !app_ctx.compare_picks.is_empty()
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            app_ctx.compare_picks.clear();
+        }
         ui.with_layout(Layout::bottom_up(egui::Align::Min), |ui| {
             let timed = frame_stats::scope("Status line");
-            if app_ctx.ui_status_rows_bottom_up(ui) {
+            if app_ctx.ui_status_rows_bottom_up(ui, swapped) {
                 ui.separator();
             }
             drop(timed);

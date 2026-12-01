@@ -134,10 +134,10 @@ pub fn options_ui(ui: &mut egui::Ui, settings: &mut OpenFileSettings) {
         });
     });
     let double_click = &mut settings.double_click_opens_file;
-    ui.checkbox(double_click, "Double-click Opens File")
+    ui.checkbox(double_click, "Double-click Opens One-Sided Files")
         .on_hover_text(
-            "Double-clicking a file's name opens that file; off opens the diff. A double-click \
-             in the center column always opens the diff",
+            "Double-clicking the name of a file on one side only (− or +) opens that file. A \
+             file on both sides always opens the diff",
         );
     ui.checkbox(&mut settings.new_window, "Open Diffs in a New Window")
         .on_hover_text(

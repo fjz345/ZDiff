@@ -36,6 +36,9 @@ use zcommon_ui::pane::{error_state, loading_state};
 use zcommon_ui::style_window::role_color;
 use zcommon_ui::table::{Rows, Split, SplitColumn, SplitTable};
 
+use crate::folder::compare_picks::{
+    ComparePicks, Pick, PickEdit, pick_menu, show_pick_menu,
+};
 use crate::folder::file_pairs::{FilePairs, PairEdit, Pairing, pair_menu, show_pair_menu};
 use crate::folder::folder_keymap::FolderAction;
 use crate::folder::open_file::{self, FileOpener, OpenFileSettings};
@@ -52,7 +55,7 @@ use crate::folder::tree_likeness::{
     FolderLikeness, LikenessSum, PreviewPair, likeness_cell, ui_likeness_cell,
 };
 use crate::folder::tree_menu::{
-    Entry, RootRequests, RowAction, apply_row_action, row_menu, show_row_menu,
+    Entry, RootRequests, RowAction, RowMenuKeys, apply_row_action, row_menu, show_row_menu,
 };
 use crate::folder::tree_sort::{SortKey, TreeSort, sort_two_folder_rows};
 use crate::folder::tree_tolerance::{SideMeta, Tolerance, similar_tooltip};
@@ -65,7 +68,10 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use cells::apply_cursor_request;
+pub(crate) use cells::{
+    RowMenuCtx, apply_cursor_request, left_else_right, open_on_double_click, open_on_key,
+    open_picked_diff, paint_pick_outline, picked_file, row_context_menu,
+};
 use cells::*;
 pub use look::*;
 pub use state::*;

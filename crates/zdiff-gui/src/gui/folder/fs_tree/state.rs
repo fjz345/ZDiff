@@ -440,7 +440,7 @@ impl FileSystemView {
     }
 }
 
-fn file_extension(rel_path: &str) -> &str {
+pub(super) fn file_extension(rel_path: &str) -> &str {
     Path::new(rel_path)
         .extension()
         .and_then(|e| e.to_str())

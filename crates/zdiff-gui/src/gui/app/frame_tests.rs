@@ -1248,22 +1248,29 @@ fn a_txt_pair_dirs() -> [TempDir; 2] {
 }
 
 #[test]
-fn double_clicking_a_file_name_opens_that_file_or_with_the_option_off_the_diff() {
+fn double_clicking_a_file_name_opens_the_diff_or_a_one_sided_file_alone_unless_the_option_is_off() {
     let dirs = a_txt_pair_dirs();
-    let pair = sides_at(&dirs, "a.txt");
+    let only_right = dirs[1].path().join(FOLDER_NAMES[1]);
     for double_click_opens_file in [true, false] {
-        let (ctx, mut app) = shown_folder_app(&dirs);
-        app.folder.open_file_settings_mut().double_click_opens_file = double_click_opens_file;
-        let name = right_side_name(&ctx, &mut app, "a.txt");
-
-        click_at(&ctx, &mut app, name, egui::PointerButton::Primary, 2);
-
-        let expected = if double_click_opens_file {
-            [UniversalPath::default(), pair[1].clone()]
-        } else {
-            pair.clone()
+        let double_click = |at: fn(&egui::Context, &mut ZApp, &str) -> egui::Pos2, name| {
+            let (ctx, mut app) = shown_folder_app(&dirs);
+            app.folder.open_file_settings_mut().double_click_opens_file = double_click_opens_file;
+            let folders = sides(&mut app);
+            let pos = at(&ctx, &mut app, name);
+            click_at(&ctx, &mut app, pos, egui::PointerButton::Primary, 2);
+            (folders, sides(&mut app))
         };
-        assert_eq!(sides(&mut app), expected, "{double_click_opens_file}");
+
+        let (_, opened) = double_click(right_side_name, "a.txt");
+        assert_eq!(opened, sides_at(&dirs, "a.txt"), "{double_click_opens_file}");
+
+        let (folders, opened) = double_click(painted_at, FOLDER_NAMES[1]);
+        let expected = if double_click_opens_file {
+            [UniversalPath::default(), UniversalPath::Local(only_right.clone())]
+        } else {
+            folders
+        };
+        assert_eq!(opened, expected, "{double_click_opens_file}");
     }
 }
 
@@ -1354,14 +1361,13 @@ fn a_marked_file_paired_from_across_stays_one_row_through_a_diff_and_back_until_
 }
 
 #[test]
-fn a_file_paired_from_its_folders_candidates_draws_its_find_matches_on_the_left_only() {
+fn a_paired_file_draws_its_find_matches_on_the_left_only() {
     let dirs = renamed_pair_dirs();
     let (ctx, mut app) = shown_folder_app(&dirs);
     let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
 
-    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Pair With");
-    let candidate = painted_at(&ctx, &mut app, "b.txt");
-    click_at(&ctx, &mut app, candidate, egui::PointerButton::Primary, 1);
+    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Mark for Pairing");
+    row_menu_item(&ctx, &mut app, "b.txt", "Pair With renamed_long_name.txt");
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
 
     frame_texts(&ctx, &mut app, ctrl_f());
@@ -1394,6 +1400,152 @@ fn a_marked_file_the_state_filter_hides_still_pairs_from_the_other_side() {
 
     app.folder.state_mut().diff_filter.states = StateSet::ALL;
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
+}
+
+fn show_map(ctx: &egui::Context, app: &mut ZApp) {
+    frame_texts(ctx, app, key_press(egui::Key::M, CTRL));
+    frame_texts(ctx, app, Vec::new());
+}
+
+#[test]
+fn the_map_row_menu_opens_the_diff_or_the_file_and_pairs_like_the_tree() {
+    let dirs = a_txt_pair_dirs();
+    let only_right = UniversalPath::Local(dirs[1].path().join(FOLDER_NAMES[1]));
+    for (cell, item, expected) in [
+        ("a.txt", "Open Diff", sides_at(&dirs, "a.txt")),
+        ("+ only_right.txt", "Open File", [UniversalPath::default(), only_right]),
+    ] {
+        let (ctx, mut app) = shown_folder_app(&dirs);
+        show_map(&ctx, &mut app);
+        row_menu_item(&ctx, &mut app, cell, item);
+        assert_eq!(sides(&mut app), expected, "{item}");
+    }
+
+    let dirs = renamed_pair_dirs();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let paired_rows = (app.folder.title_counts().parse::<usize>().unwrap() - 1).to_string();
+    show_map(&ctx, &mut app);
+    row_menu_item(&ctx, &mut app, "\u{2212} renamed_long_name.txt", "Mark for Pairing");
+    row_menu_item(&ctx, &mut app, "+ b.txt", "Pair With renamed_long_name.txt");
+    frames_until(&ctx, &mut app, "paired the two files", |app, _| {
+        app.folder.title_counts() == paired_rows
+    });
+}
+
+#[test]
+fn in_the_map_ctrl_d_ctrl_enter_ctrl_click_and_a_double_click_open_as_in_the_tree() {
+    let dirs = a_txt_pair_dirs();
+    let [left, right] = dirs.each_ref().map(|dir| dir.path().to_owned());
+    let only_right = [UniversalPath::default(), UniversalPath::Local(right.join(FOLDER_NAMES[1]))];
+    let map_app = || {
+        let (ctx, mut app) = shown_folder_app(&dirs);
+        show_map(&ctx, &mut app);
+        (ctx, app)
+    };
+
+    let (ctx, mut app) = map_app();
+    press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
+    assert_eq!(sides(&mut app), sides_at(&dirs, "a.txt"));
+
+    let (ctx, mut app) = map_app();
+    press_on_cursor_row(&ctx, &mut app, FOLDER_NAMES[1], egui::Key::Enter);
+    assert_eq!(sides(&mut app), only_right);
+
+    let (ctx, mut app) = map_app();
+    for name in ["+ only_right.txt", "a.txt"] {
+        let pos = painted_at(&ctx, &mut app, name);
+        ctrl_click_at(&ctx, &mut app, pos);
+    }
+    ctrl_d(&ctx, &mut app);
+    assert_eq!(
+        sides(&mut app),
+        [left.join("a.txt"), right.join(FOLDER_NAMES[1])].map(UniversalPath::Local)
+    );
+
+    for double_click_opens_file in [true, false] {
+        let (ctx, mut app) = map_app();
+        app.folder.open_file_settings_mut().double_click_opens_file = double_click_opens_file;
+        let folders = sides(&mut app);
+        let pos = painted_at(&ctx, &mut app, "+ only_right.txt");
+        click_at(&ctx, &mut app, pos, egui::PointerButton::Primary, 2);
+        let expected = if double_click_opens_file { only_right.clone() } else { folders };
+        assert_eq!(sides(&mut app), expected, "{double_click_opens_file}");
+    }
+}
+
+fn ctrl_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2) {
+    frame_texts(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+    let mut frame = eframe::Frame::_new_kittest();
+    for pressed in [true, false] {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            modifiers: CTRL,
+            events: vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: CTRL,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame));
+    }
+}
+
+fn ctrl_d(ctx: &egui::Context, app: &mut ZApp) {
+    let mut events = key_press(egui::Key::D, CTRL);
+    events.push(egui::Event::Key {
+        key: egui::Key::D,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: CTRL,
+    });
+    frame_texts(ctx, app, events);
+}
+
+#[test]
+fn ctrl_click_picks_two_files_that_ctrl_d_diffs_from_one_folder_or_across_and_esc_clears() {
+    let dirs = folder_dirs();
+    for (name, text) in [("a.txt", "a\nb\n"), ("b.txt", "a\nc\n")] {
+        std::fs::write(dirs[0].path().join(name), text).unwrap();
+    }
+    let [left, right] = dirs.each_ref().map(|dir| dir.path().to_owned());
+
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let folders = sides(&mut app);
+    let cursor = app.folder.cursor_mut().clone();
+    for name in ["a.txt", "b.txt"] {
+        let pos = painted_at(&ctx, &mut app, name);
+        ctrl_click_at(&ctx, &mut app, pos);
+    }
+    assert_eq!(*app.folder.cursor_mut(), cursor);
+    let picked = [left.join("a.txt"), left.join("b.txt")].map(UniversalPath::Local);
+    for _ in 0..2 {
+        ctrl_d(&ctx, &mut app);
+        assert_eq!(sides(&mut app), picked);
+        frames_until_the_text_diff_shows(&ctx, &mut app);
+        mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
+        assert_eq!(viewers(&mut app), Some(Viewers::Folders));
+    }
+    frame_texts(
+        &ctx,
+        &mut app,
+        key_press(egui::Key::Escape, egui::Modifiers::NONE),
+    );
+    ctrl_d(&ctx, &mut app);
+    assert_eq!(sides(&mut app), folders);
+
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    for name in [FOLDER_NAMES[1], "a.txt"] {
+        let pos = painted_at(&ctx, &mut app, name);
+        ctrl_click_at(&ctx, &mut app, pos);
+    }
+    ctrl_d(&ctx, &mut app);
+    assert_eq!(
+        sides(&mut app),
+        [left.join("a.txt"), right.join(FOLDER_NAMES[1])].map(UniversalPath::Local)
+    );
 }
 
 #[test]

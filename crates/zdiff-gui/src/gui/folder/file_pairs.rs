@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc};
+use std::rc::Rc;
 
 use eframe::egui;
 
@@ -6,8 +6,6 @@ use crate::folder::{
     fs_tree::{DiffState, VisibleRowTwoFolderDiff},
     roots::Side,
 };
-
-const MAX_PAIR_CANDIDATES: usize = 12;
 
 pub type OneSidedFiles = [Vec<String>; 2];
 
@@ -122,8 +120,6 @@ pub struct Pairing<'a> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PairMenu {
-    pub candidates: Vec<String>,
-    pub more_candidates: usize,
     pub mark: bool,
     pub pair_with_marked: Option<String>,
     pub unpair: bool,
@@ -146,17 +142,8 @@ pub fn one_sided_files(rows: &[VisibleRowTwoFolderDiff]) -> OneSidedFiles {
     })
 }
 
-fn parent(rel_path: &str) -> &str {
-    rel_path.rsplit_once('/').map_or("", |(parent, _)| parent)
-}
-
-fn file_name(rel_path: &str) -> &str {
+pub(crate) fn file_name(rel_path: &str) -> &str {
     rel_path.rsplit_once('/').map_or(rel_path, |(_, name)| name)
-}
-
-fn lowercase_extension(rel_path: &str) -> Option<String> {
-    let extension = Path::new(rel_path).extension()?;
-    Some(extension.to_string_lossy().to_lowercase())
 }
 
 pub fn pair_menu(entry: &VisibleRowTwoFolderDiff, clicked: Side, pairing: Pairing) -> PairMenu {
@@ -175,19 +162,7 @@ pub fn pair_menu(entry: &VisibleRowTwoFolderDiff, clicked: Side, pairing: Pairin
         .marked
         .filter(|&(side, marked)| side == other && others.iter().any(|rel_path| rel_path == marked))
         .map(|(_, marked)| marked.to_owned());
-    let folder = parent(&entry.rel_path);
-    let extension = lowercase_extension(&entry.rel_path);
-    let mut candidates: Vec<&str> = others
-        .iter()
-        .map(String::as_str)
-        .filter(|rel_path| parent(rel_path) == folder)
-        .collect();
-    candidates.sort_by_cached_key(|rel_path| lowercase_extension(rel_path) != extension);
-    let more_candidates = candidates.len().saturating_sub(MAX_PAIR_CANDIDATES);
-    candidates.truncate(MAX_PAIR_CANDIDATES);
     PairMenu {
-        candidates: candidates.into_iter().map(str::to_owned).collect(),
-        more_candidates,
         mark: true,
         pair_with_marked,
         unpair: false,
@@ -215,24 +190,6 @@ pub fn show_pair_menu(
     }
     if !menu.mark {
         return edit;
-    }
-    if menu.candidates.is_empty() {
-        ui.add_enabled(false, egui::Button::new("Pair With"))
-            .on_disabled_hover_text("No unpaired file on the other side in this folder");
-    } else {
-        ui.menu_button("Pair With", |ui| {
-            for candidate in &menu.candidates {
-                if ui.button(file_name(candidate)).clicked() {
-                    edit = Some(pair_with(candidate));
-                }
-            }
-            if menu.more_candidates > 0 {
-                ui.weak(format!(
-                    "{} more: use Mark for Pairing",
-                    menu.more_candidates
-                ));
-            }
-        });
     }
     if let Some(marked) = &menu.pair_with_marked
         && ui
@@ -293,37 +250,15 @@ mod tests {
     }
 
     #[test]
-    fn a_one_sided_file_offers_its_folders_one_sided_files_across_same_extension_first() {
-        let rows = [
-            left("a.txt"),
-            right("b.md"),
-            right("c.TXT"),
-            row("d.txt", false, DiffState::Same(1, 2)),
-            row("e", true, DiffState::OnlyInSecond(1)),
-            left("f.txt"),
-            right("sub/g.txt"),
-        ];
+    fn a_one_sided_file_on_either_side_offers_only_mark_for_pairing_while_nothing_is_marked() {
+        let rows = [left("a.txt"), right("b.txt"), right("sub/c.txt")];
+        let mark_only = PairMenu {
+            mark: true,
+            ..PairMenu::default()
+        };
 
-        let menu = menu_at(&rows, "a.txt", Side::Folder1, None);
-
-        assert_eq!(menu.candidates, ["c.TXT", "b.md"]);
-        assert_eq!(menu.more_candidates, 0);
-        assert!(menu.mark && !menu.unpair);
-        assert_eq!(menu.pair_with_marked, None);
-        let from_right = menu_at(&rows, "sub/g.txt", Side::Folder2, None);
-        assert!(from_right.candidates.is_empty() && from_right.mark);
-    }
-
-    #[test]
-    fn the_candidates_are_capped_with_a_count_of_the_rest() {
-        let mut rows = vec![left("a.txt")];
-        rows.extend((0..MAX_PAIR_CANDIDATES + 3).map(|i| right(&format!("r{i:02}.txt"))));
-
-        let menu = menu_at(&rows, "a.txt", Side::Folder1, None);
-
-        assert_eq!(menu.candidates.len(), MAX_PAIR_CANDIDATES);
-        assert_eq!(menu.candidates[0], "r00.txt");
-        assert_eq!(menu.more_candidates, 3);
+        assert_eq!(menu_at(&rows, "a.txt", Side::Folder1, None), mark_only);
+        assert_eq!(menu_at(&rows, "sub/c.txt", Side::Folder2, None), mark_only);
     }
 
     #[test]

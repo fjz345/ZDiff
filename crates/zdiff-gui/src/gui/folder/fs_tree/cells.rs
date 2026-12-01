@@ -136,8 +136,92 @@ fn in_app_path((content, path): (ContentSource, PathBuf)) -> io::Result<Universa
     }
 }
 
-pub(super) fn left_else_right(entry: &VisibleRowTwoFolderDiff) -> usize {
+pub(crate) fn picked_file<'a>(
+    views: [Option<&'a FileSystemView>; 2],
+    pick: &Pick,
+) -> Option<(&'a FileSystemView, FsNodeId)> {
+    let view = match pick.side {
+        Side::Folder1 => views[0],
+        Side::Folder2 => views[1],
+    }?;
+    let model = &view.file_system;
+    let mut id = model.get_root_node_id();
+    for name in pick.rel_path.split('/') {
+        id = *model.get_node(id)?.children()?.iter().find(|&&child| {
+            model
+                .get_node(child)
+                .is_some_and(|node| node.display_name() == name)
+        })?;
+    }
+    model.get_node(id)?.is_file().then_some((view, id))
+}
+
+// Opened as a manually paired row, whose two files may be in one view.
+pub(crate) fn open_picked_diff(
+    views: [Option<&FileSystemView>; 2],
+    pair: &[Pick; 2],
+    config: &DiffToolConfig,
+) -> Option<ToolMessage> {
+    let [Some((left_view, left)), Some((right_view, right))] =
+        pair.each_ref().map(|pick| picked_file(views, pick))
+    else {
+        let error = format!(
+            "diffing failed: {} or {} is no longer there",
+            pair[0].rel_path, pair[1].rel_path
+        );
+        log::error!("{error}");
+        return Some(ToolMessage {
+            error: Some(error),
+            ..ToolMessage::default()
+        });
+    };
+    let kinds = KindTable::default();
+    let entry = VisibleRowTwoFolderDiff {
+        rel_path: pair[0].rel_path.clone(),
+        is_dir: false,
+        depth: 0,
+        diff_state: DiffState::Different(left, right),
+        file_kinds: pair
+            .each_ref()
+            .map(|pick| Some(kinds.kind(file_extension(&pick.rel_path)))),
+        blueprints: [false, false],
+        folder_likeness: None,
+        manually_paired_with: Some(pair[1].rel_path.clone()),
+    };
+    on_row_item_clicked(Some(left_view), Some(right_view), &entry, config)
+}
+
+pub(crate) fn left_else_right(entry: &VisibleRowTwoFolderDiff) -> usize {
     usize::from(entry.diff_state.first().is_none())
+}
+
+pub(crate) fn open_on_double_click(
+    views: [Option<&FileSystemView>; 2],
+    entry: &VisibleRowTwoFolderDiff,
+    side: usize,
+    config: &DiffToolConfig,
+    settings: &OpenFileSettings,
+) -> Option<ToolMessage> {
+    let one_sided = entry.diff_state.first().is_none() || entry.diff_state.second().is_none();
+    if one_sided && settings.double_click_opens_file {
+        open_row_file(views, entry, side, settings)
+    } else {
+        on_row_item_clicked(views[0], views[1], entry, config)
+    }
+}
+
+pub(crate) fn open_on_key(
+    action: FolderAction,
+    views: [Option<&FileSystemView>; 2],
+    entry: &VisibleRowTwoFolderDiff,
+    config: &DiffToolConfig,
+    settings: &OpenFileSettings,
+) -> Option<ToolMessage> {
+    if action == FolderAction::OpenDiff {
+        on_row_item_clicked(views[0], views[1], entry, config)
+    } else {
+        open_row_file(views, entry, left_else_right(entry), settings)
+    }
 }
 
 pub(super) fn open_row_file(
@@ -505,6 +589,7 @@ pub(super) struct RowCell<'a> {
     pub(super) match_path: bool,
     pub(super) meta: Option<RowMeta>,
     pub(super) pairing: Option<Pairing<'a>>,
+    pub(super) picks: Option<&'a ComparePicks>,
     pub(super) open_keys: Option<&'a Keymap<FolderAction>>,
 }
 
@@ -615,6 +700,7 @@ pub(super) struct SideCell {
     pub(super) toggle: bool,
     pub(super) action: Option<RowAction>,
     pub(super) pair_edit: Option<PairEdit>,
+    pub(super) pick_edit: Option<PickEdit>,
 }
 
 /// Draws one side of a row that `two_folder_cursor_rows` doesn't hide. `clicked` is a click
@@ -639,6 +725,7 @@ pub(super) fn render_side_cell(
         match_path,
         meta,
         pairing,
+        picks,
         open_keys,
     } = *row;
     let side_rel_path = entry.side_rel_path(side);
@@ -669,21 +756,27 @@ pub(super) fn render_side_cell(
     let clip = ui.clip_rect();
     let cell_rect = egui::Rect::from_x_y_ranges(clip.x_range(), ui.max_rect().y_range());
     let cell = ui.interact(cell_rect, ui.id().with("side_cell"), egui::Sense::click());
+    let menu_side = [Side::Folder1, Side::Folder2][side];
+    let is_file = nodes[side].is_some_and(FsNode::is_file);
+    let picking = picks.is_some() && ui.input(|i| i.modifiers.command);
+    if let Some(picks) = picks
+        && is_file
+        && picks.is_picked(menu_side, side_rel_path)
+    {
+        paint_pick_outline(ui.painter(), cell_rect);
+    }
+    if picking {
+        // A quick second Ctrl+Click is a double-click, which would select a word of the name.
+        ui.style_mut().interaction.selectable_labels = false;
+    }
     if let (Some(column), Some(stats)) = (meta.and_then(|meta| meta.column), stats)
         && clip.width() >= 2.0 * column.width()
     {
         column.paint(ui, stats[side], dimmed);
         ui.set_clip_rect(clip.with_max_x(clip.right() - column.width()));
     }
-    let open_diff = || on_row_item_clicked(views[0], views[1], entry, diff_tool_config);
-    let open_this_file = || open_row_file(views, entry, side, open_file);
-    let double_click_open = || {
-        if open_file.double_click_opens_file {
-            open_this_file()
-        } else {
-            open_diff()
-        }
-    };
+    let double_click_open =
+        || open_on_double_click(views, entry, side, diff_tool_config, open_file);
     let mut select = false;
     let mut toggle = false;
     let label = render_diff_side(
@@ -705,7 +798,11 @@ pub(super) fn render_side_cell(
             highlight: &highlight,
         },
         || select = true,
-        || *tool_message = double_click_open(),
+        || {
+            if !picking {
+                *tool_message = double_click_open();
+            }
+        },
         || toggle = true,
     );
     let label = match meta.zip(stats) {
@@ -723,8 +820,14 @@ pub(super) fn render_side_cell(
         }),
         None => label,
     };
+    if let (Some(picks), Some(label)) = (picks, &label)
+        && is_file
+        && let Some(position) = picks.diff_position(menu_side, side_rel_path)
+    {
+        paint_pick_badge(ui, label.rect, position);
+    }
 
-    if label.is_some() && cell.double_clicked() {
+    if label.is_some() && cell.double_clicked() && !picking {
         if !entry.is_dir {
             *tool_message = double_click_open();
         } else if flat_rel_path.is_none() {
@@ -732,6 +835,73 @@ pub(super) fn render_side_cell(
         }
     }
 
+    // Labels take their own clicks, so the cell alone misses a right-click on the name.
+    let response = label.map_or(cell.clone(), |label| cell | label);
+    let row_menu = RowMenuCtx {
+        views,
+        entry,
+        side,
+        diff_tool_config,
+        open_file,
+        pairing,
+        picks,
+        open_keys,
+    };
+    let chosen = row_context_menu(&response, &row_menu, tool_message, extra_menu);
+    let primary_click = select || response.clicked();
+    let pick_click = (picking && primary_click && is_file).then(|| {
+        PickEdit::Toggle(Pick {
+            side: menu_side,
+            rel_path: side_rel_path.to_owned(),
+        })
+    });
+    SideCell {
+        clicked: (primary_click && !picking) || response.secondary_clicked(),
+        toggle,
+        action: chosen.action,
+        pair_edit: chosen.pair_edit,
+        pick_edit: chosen.pick_edit.or(pick_click),
+    }
+}
+
+pub(crate) struct RowMenuCtx<'a> {
+    pub(crate) views: [Option<&'a FileSystemView>; 2],
+    pub(crate) entry: &'a VisibleRowTwoFolderDiff,
+    pub(crate) side: usize,
+    pub(crate) diff_tool_config: &'a DiffToolConfig,
+    pub(crate) open_file: &'a OpenFileSettings,
+    pub(crate) pairing: Option<Pairing<'a>>,
+    pub(crate) picks: Option<&'a ComparePicks>,
+    pub(crate) open_keys: Option<&'a Keymap<FolderAction>>,
+}
+
+#[derive(Default)]
+pub(crate) struct RowMenuChoice {
+    pub(crate) action: Option<RowAction>,
+    pub(crate) pair_edit: Option<PairEdit>,
+    pub(crate) pick_edit: Option<PickEdit>,
+}
+
+pub(crate) fn row_context_menu(
+    response: &egui::Response,
+    menu_ctx: &RowMenuCtx,
+    tool_message: &mut Option<ToolMessage>,
+    extra_menu: Option<&mut RowMenuItems<'_>>,
+) -> RowMenuChoice {
+    let RowMenuCtx {
+        views,
+        entry,
+        side,
+        diff_tool_config,
+        open_file,
+        pairing,
+        picks,
+        open_keys,
+    } = *menu_ctx;
+    let ids = [entry.diff_state.first(), entry.diff_state.second()];
+    let nodes = [side_node(views[0], ids[0]), side_node(views[1], ids[1])];
+    let menu_side = [Side::Folder1, Side::Folder2][side];
+    let side_rel_path = entry.side_rel_path(side);
     let entries = nodes.map(|node| {
         node.map(|n| {
             if n.is_dir() {
@@ -741,11 +911,7 @@ pub(super) fn render_side_cell(
             }
         })
     });
-    let menu_side = [Side::Folder1, Side::Folder2][side];
-    // Labels take their own clicks, so the cell alone misses a right-click on the name.
-    let response = label.map_or(cell.clone(), |label| cell | label);
-    let mut action = None;
-    let mut pair_edit = None;
+    let mut chosen = RowMenuChoice::default();
     let open_file_blocked =
         views[side].and_then(|view| open_file.blocked(view.file_system.content()));
     if let Some(menu) = row_menu(entries, menu_side, open_file_blocked) {
@@ -756,10 +922,27 @@ pub(super) fn render_side_cell(
             });
             let paths = [0, 1].map(|i| paths[i].as_deref());
             let key_opens_it = left_else_right(entry) == side;
-            action = show_row_menu(ui, &menu, paths, menu_side, open_keys, key_opens_it, |ui| {
+            let clicked_file = nodes[side].is_some_and(FsNode::is_file).then(|| Pick {
+                side: menu_side,
+                rel_path: side_rel_path.to_owned(),
+            });
+            let picks_menu = picks.map(|picks| pick_menu(picks, clicked_file.as_ref()));
+            let key_opens_diff = picks_menu.as_ref().is_none_or(|menu| !menu.diff_picked);
+            let keys = RowMenuKeys {
+                keymap: open_keys,
+                opens_diff: key_opens_diff,
+                opens_file: key_opens_it,
+            };
+            chosen.action = show_row_menu(ui, &menu, paths, menu_side, keys, |ui| {
                 if let Some(pairing) = pairing {
                     let pair = pair_menu(entry, menu_side, pairing);
-                    pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
+                    chosen.pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
+                }
+                if let Some(picks_menu) = &picks_menu {
+                    let diff_key =
+                        open_keys.and_then(|keys| keys.first_shortcut_text(FolderAction::OpenDiff));
+                    chosen.pick_edit =
+                        show_pick_menu(ui, picks_menu, clicked_file.as_ref(), diff_key);
                 }
                 if let (Some(extra_menu), Some(id)) = (extra_menu, ids[side]) {
                     extra_menu(ui, id);
@@ -767,24 +950,44 @@ pub(super) fn render_side_cell(
             });
         });
     }
-    // The menu's click comes frames after the right-click, so only this cell still knows the row.
-    let action = match action {
+    // Opened here, not by apply_row_action: the menu's click comes frames later, without the row.
+    match chosen.action {
         Some(RowAction::OpenDiff) => {
-            *tool_message = open_diff();
-            None
+            chosen.action = None;
+            *tool_message = on_row_item_clicked(views[0], views[1], entry, diff_tool_config);
         }
         Some(RowAction::OpenFile) => {
-            *tool_message = open_this_file();
-            None
+            chosen.action = None;
+            *tool_message = open_row_file(views, entry, side, open_file);
         }
-        action => action,
-    };
-    SideCell {
-        clicked: select || response.clicked() || response.secondary_clicked(),
-        toggle,
-        action,
-        pair_edit,
+        _ => {}
     }
+    chosen
+}
+
+pub(crate) fn paint_pick_outline(painter: &egui::Painter, cell: egui::Rect) {
+    use egui::emath::GuiRounding as _;
+    let rect = cell
+        .shrink(1.0)
+        .round_to_pixel_center(painter.pixels_per_point());
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+        rect.left_top(),
+    ];
+    let stroke = egui::Stroke::new(1.0, role_color(painter.ctx(), FolderRole::PickOutline));
+    painter.extend(egui::Shape::dashed_line(&corners, stroke, 4.0, 3.0));
+}
+
+fn paint_pick_badge(ui: &egui::Ui, name: egui::Rect, diff_position: usize) {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let color = role_color(ui.ctx(), FolderRole::PickOutline);
+    let at = egui::pos2(name.right() + ui.spacing().item_spacing.x, name.center().y);
+    let text = (diff_position + 1).to_string();
+    ui.painter()
+        .text(at, egui::Align2::LEFT_CENTER, text, font, color);
 }
 
 const MANUAL_PAIR_GLYPH: &str = "🔗";

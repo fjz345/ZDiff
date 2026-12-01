@@ -1,3 +1,4 @@
+pub mod compare_picks;
 pub mod duplicate_files_pane;
 pub mod export;
 pub mod file_pairs;
