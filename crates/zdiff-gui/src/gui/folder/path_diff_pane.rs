@@ -7,6 +7,7 @@ use zcommon_ui::{
     keymap::Keymap,
     pane::{ZAppPane, options_menu_button, toolbar, toolbar_group},
     presets::presets_menu,
+    table::Split,
     toggle::{TOGGLE_BUTTON_SIZE, reset_on_right_click, reset_tooltip, toggle_button_with_default},
 };
 use zdiff_folder::{
@@ -258,6 +259,7 @@ impl PathDiffPane {
         ctx: &mut PathDiffPaneCtx,
         swapped: bool,
         h_scroll_linked: bool,
+        split: &mut Split,
     ) {
         self.forget_cursor_of_other_roots(
             ctx.path_diff_view.file_system_1_view.as_ref(),
@@ -325,6 +327,7 @@ impl PathDiffPane {
                 details: *ctx.details,
                 tolerance: ctx.tolerance,
                 table: &mut self.table,
+                split,
                 linked: h_scroll_linked,
                 swapped,
                 find: ctx.find,

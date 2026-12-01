@@ -76,7 +76,6 @@ impl VisibleRowTwoFolderDiff {
 
 #[derive(Default)]
 pub struct TreeTable {
-    pub(super) split: Split,
     pub(super) offsets: [f32; 2],
     pub(super) widths: ContentWidths,
     pub(super) anchor: Option<ScrollAnchor>,

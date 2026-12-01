@@ -8,6 +8,7 @@ pub struct TwoFolderTable<'a, 'b> {
     pub details: bool,
     pub tolerance: &'a Tolerance,
     pub table: &'a mut TreeTable,
+    pub split: &'a mut Split,
     pub linked: bool,
     pub swapped: bool,
     pub find: &'a mut TreeFindView<'b>,
@@ -27,6 +28,14 @@ pub enum TreeMode<'a, 'b> {
 }
 
 pub type RowMenuItems<'a> = dyn FnMut(&mut egui::Ui, FsNodeId) + 'a;
+
+pub fn two_folder_center_width(ui: &egui::Ui, likeness_bar: bool) -> f32 {
+    CenterLayout::measure(ui, likeness_bar).width(ui.spacing().item_spacing.x)
+}
+
+pub fn two_folder_strip_id() -> egui::Id {
+    egui::Id::new("two_folder_diff_table_split_strip")
+}
 
 pub struct NodeColumn<'a> {
     pub header: &'a str,
@@ -463,7 +472,8 @@ pub fn draw_ui_folder_tree(
                     .anchored_offset(generation, visible_rows, drawn_rows, pitch);
 
             let mut split_table =
-                SplitTable::new("two_folder_diff_table", &mut two_folder.table.split)
+                SplitTable::new("two_folder_diff_table", &mut *two_folder.split)
+                    .strip_moved_by_follower(two_folder_strip_id())
                     .center_width(center.width(ui.spacing().item_spacing.x))
                     .h_scroll(
                         &mut two_folder.table.offsets,

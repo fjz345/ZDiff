@@ -452,6 +452,7 @@ impl FileDiffPane {
         let mut header_rects = [egui::Rect::NOTHING; 2];
         let mut browse: [Option<String>; 2] = [None, None];
         let mut back = [false; 2];
+        let mut open_on_empty_side: Option<UniversalPath> = None;
         let browser_open = self.browsers.each_ref().map(Option::is_some);
         let content_rect = ui.vertical(|ui| {
             ui.set_min_width(available_width);
@@ -490,13 +491,20 @@ impl FileDiffPane {
                                     },
                                 )
                             };
+                            let center_width = match ctx.folder.as_deref() {
+                                Some(folder) => folder.center_width(ui),
+                                None => center.width(),
+                            };
                             let side_widths = split.widths(shared_width(
                                 area.width(),
-                                center.width(),
+                                center_width,
                                 ui.spacing().item_spacing.x,
                             ));
                             let mut table = SplitTable::new("file_diff_table", &mut *split)
-                                .center_width(center.width());
+                                .center_width(center_width);
+                            if let Some(folder) = ctx.folder.as_deref() {
+                                table = table.follow_strip(folder.split_strip_id());
+                            }
                             // Images are drawn below the header (the path editors), in the
                             // table's columns, outside its scroll area so the wheel zooms.
                             let mut image_left_width = None;
@@ -647,6 +655,16 @@ impl FileDiffPane {
                                     },
                                 }
                             };
+                            // The left column's header is drawn first and set the row.
+                            let path_row_slot = |ui: &egui::Ui| {
+                                let row = egui::Rect::from_x_y_ranges(
+                                    ui.max_rect().x_range(),
+                                    path_row.get(),
+                                );
+                                egui::UiBuilder::new()
+                                    .max_rect(row)
+                                    .layout(egui::Layout::top_down(egui::Align::Center))
+                            };
                             let mut header = |column: SplitColumn, ui: &mut egui::Ui| {
                                 // Clipped cells truncate text; the path bars lay out as before.
                                 ui.style_mut().wrap_mode = None;
@@ -680,14 +698,7 @@ impl FileDiffPane {
                                             .rect;
                                     }
                                     SplitColumn::Center if switch_in_header => {
-                                        // The left column's header is drawn first and set the row.
-                                        let row = egui::Rect::from_x_y_ranges(
-                                            ui.max_rect().x_range(),
-                                            path_row.get(),
-                                        );
-                                        let slot = egui::UiBuilder::new()
-                                            .max_rect(row)
-                                            .layout(egui::Layout::top_down(egui::Align::Center));
+                                        let slot = path_row_slot(ui);
                                         if ui
                                             .scope_builder(slot, |ui| {
                                                 header_source_button(
@@ -700,6 +711,26 @@ impl FileDiffPane {
                                             .inner
                                         {
                                             *ctx.header_source_request = true;
+                                        }
+                                    }
+                                    SplitColumn::Center if folder_pair => {
+                                        let paths = [&ctx.file_source_path, &ctx.file_target_path];
+                                        let empty = match paths.map(UniversalPath::is_empty) {
+                                            [true, false] => Some(0),
+                                            [false, true] => Some(1),
+                                            _ => None,
+                                        };
+                                        if let Some(empty) = empty {
+                                            let other = paths[1 - empty];
+                                            let slot = path_row_slot(ui);
+                                            if ui
+                                                .scope_builder(slot, |ui| {
+                                                    open_on_empty_side_button(ui, shown[1] == empty, other)
+                                                })
+                                                .inner
+                                            {
+                                                open_on_empty_side = Some(other.clone());
+                                            }
                                         }
                                     }
                                     SplitColumn::Center => {}
@@ -1367,7 +1398,7 @@ impl FileDiffPane {
                                     // The pane's monospace and zero row spacing are for text rows.
                                     ui.reset_style();
                                     *ctx.open_pair_request = folder
-                                        .ui(ui, ctx.sides_swapped, *ctx.h_scroll_linked)
+                                        .ui(ui, ctx.sides_swapped, *ctx.h_scroll_linked, split)
                                         .open_pair;
                                 });
                             }
@@ -1478,6 +1509,11 @@ impl FileDiffPane {
         .response
         .rect;
 
+        // A pair, not a path request: set_path would join the empty side's root to the path.
+        // Not set in the center header cell: the folder view drawn after it sets the request.
+        if let Some(folder) = open_on_empty_side {
+            *ctx.open_pair_request = ctx.open_pair_request.take().or(Some([folder.clone(), folder]));
+        }
         for (i, side) in [ActiveSide::Left, ActiveSide::Right]
             .into_iter()
             .enumerate()
