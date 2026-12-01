@@ -50,7 +50,7 @@ pub use toolbar::REGEX_IGNORE_PRESETS;
 use std::sync::Arc;
 
 use crate::{
-    browser::{BrowserAction, DepotFolder, FolderBrowser, FolderSource, LocalFolder},
+    browser::{BrowserAction, BrowserColumns, DepotFolder, FolderBrowser, FolderSource, LocalFolder},
     clamped_cursor::ClampedCursor,
     diff_ctx::{
         BlockToggle, DiffRows, DiffStageTimes, EXPAND_STEP, FindHit, MinimalDiffCtx, RowBlock,
@@ -182,6 +182,7 @@ pub struct FileDiffPaneCtx<'a> {
     pub load_file_2_request: &'a mut Option<UniversalPath>,
     pub back_to_previous_request: &'a mut Option<ActiveSide>,
     pub browser_folders: &'a mut [Option<String>; 2],
+    pub browser_columns: &'a mut BrowserColumns,
     pub set_file_1_root_request: &'a mut Option<UniversalPath>,
     pub set_file_2_root_request: &'a mut Option<UniversalPath>,
     pub open_file_request: &'a mut Option<ActiveSide>,

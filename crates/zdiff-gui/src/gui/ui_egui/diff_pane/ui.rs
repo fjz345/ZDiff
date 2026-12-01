@@ -1564,7 +1564,7 @@ impl FileDiffPane {
                             let size = (rect.size() - Vec2::splat(8.0)).max(Vec2::ZERO);
                             ui.set_min_size(size);
                             ui.set_max_size(size);
-                            browser.ui(ui)
+                            browser.ui(ui, ctx.browser_columns)
                         })
                         .inner
                 })

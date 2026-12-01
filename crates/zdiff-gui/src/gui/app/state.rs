@@ -12,6 +12,7 @@ use super::{
     counterpart::HeaderSourceCheck, folder_mode::folder_key, launch::absolute_side, nav::NavHistory,
 };
 use crate::{
+    browser::BrowserColumns,
     diff_ctx::DiffProcessor,
     file::FileProcessor,
     keybindings::Keybindings,
@@ -131,6 +132,8 @@ pub struct AppStateCtx {
     #[serde(default)]
     pub word_wrap: bool,
     #[serde(default)]
+    pub browser_columns: BrowserColumns,
+    #[serde(default)]
     pub scope_breadcrumb: bool,
     #[serde(default)]
     pub scope_block_headers: bool,
@@ -223,6 +226,7 @@ impl Default for AppStateCtx {
             h_scroll_modifier: WheelModifier::Shift,
             center_jumps: default_center_jumps(),
             word_wrap: false,
+            browser_columns: Default::default(),
             scope_breadcrumb: false,
             scope_block_headers: false,
             revert_buttons: default_revert_buttons(),
@@ -699,6 +703,50 @@ mod tests {
             .unwrap();
         let restored: AppStateCtx = serde_json::from_value(json).unwrap();
         assert!(restored.revert_buttons);
+    }
+
+    #[test]
+    fn browser_columns_default_to_size_and_modified_and_survive_a_restart() {
+        let defaults = BrowserColumns {
+            size: true,
+            modified: true,
+            created: false,
+        };
+        assert_eq!(AppStateCtx::default().browser_columns, defaults);
+
+        let chosen = BrowserColumns {
+            size: false,
+            modified: true,
+            created: true,
+        };
+        let ctx = AppStateCtx {
+            browser_columns: chosen,
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(&ctx).unwrap();
+        let restored: AppStateCtx = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(restored.browser_columns, chosen);
+
+        json["browser_columns"]
+            .as_object_mut()
+            .unwrap()
+            .remove("created")
+            .unwrap();
+        let restored: AppStateCtx = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            restored.browser_columns,
+            BrowserColumns {
+                created: false,
+                ..chosen
+            }
+        );
+
+        json.as_object_mut()
+            .unwrap()
+            .remove("browser_columns")
+            .unwrap();
+        let restored: AppStateCtx = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.browser_columns, defaults);
     }
 
     #[test]
