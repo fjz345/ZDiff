@@ -66,7 +66,9 @@ use zcommon_ui::common::hash_to_color;
 
 const MAX_CONCURRENT_HASHES: usize = 16;
 
-const GROUP_COLUMN_WIDTH: f32 = 80.0;
+const GROUP_HEADER: &str = "Group";
+const CHIP_PADDING: f32 = 4.0;
+const KEEPER_MARK: &str = "✔ keep";
 const HASH_COLUMN_WIDTH: f32 = 140.0;
 const KEEPER_COLOR: egui::Color32 = egui::Color32::LIGHT_GREEN;
 const DUPLICATE_COUNT_COLOR: egui::Color32 = egui::Color32::from_gray(150);
@@ -361,52 +363,94 @@ fn member_tooltip(
     text
 }
 
+fn folder_count_text(duplicates: usize) -> String {
+    format!("{duplicates} dup")
+}
+
+struct GroupColumn {
+    chip_width: f32,
+    mark_x: f32,
+    width: f32,
+}
+
+impl GroupColumn {
+    fn measure(ui: &egui::Ui, groups: Option<&DuplicateGroups>) -> Self {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let text_width = |text: String| {
+            ui.painter()
+                .layout_no_wrap(text, font.clone(), egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+        };
+        let (group_count, member_count) =
+            groups.map_or((1, 1), |groups| (groups.groups.len(), groups.member_of.len()));
+        let digits = group_count.max(1).to_string().len();
+        let chip_width = text_width("8".repeat(digits)) + 2.0 * CHIP_PADDING;
+        let mark_x = chip_width + ui.spacing().item_spacing.x;
+        let width = (mark_x + text_width(KEEPER_MARK.to_owned()))
+            .max(text_width(folder_count_text(member_count)))
+            .max(text_width(GROUP_HEADER.to_owned()))
+            + ui.spacing().item_spacing.x;
+        Self {
+            chip_width,
+            mark_x,
+            width,
+        }
+    }
+}
+
 fn ui_group_cell(
     ui: &mut egui::Ui,
+    column: &GroupColumn,
     cell: Option<GroupCell>,
     keepers: &HashMap<String, PathBuf>,
     root: &Path,
 ) {
+    let Some(cell) = cell else {
+        return;
+    };
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let painter = ui.painter();
+    let text_at = |x: f32, text: String, color: egui::Color32| {
+        let galley = painter.layout_no_wrap(text, font.clone(), color);
+        let pos = egui::pos2(x, rect.center().y - 0.5 * galley.size().y);
+        painter.galley(pos, galley, color);
+    };
     match cell {
-        None => {}
-        Some(GroupCell::Folder { duplicates }) => {
-            ui.label(egui::RichText::new(format!("{duplicates} dup")).color(DUPLICATE_COUNT_COLOR))
-                .on_hover_text(format!(
-                    "{duplicates} files with a duplicate in this folder"
-                ));
+        GroupCell::Folder { duplicates } => {
+            text_at(rect.left(), folder_count_text(duplicates), DUPLICATE_COUNT_COLOR);
+            response.on_hover_text(format!("{duplicates} files with a duplicate in this folder"));
         }
-        Some(GroupCell::File {
+        GroupCell::File {
             id,
             group,
             path,
             keeper,
             pending,
-        }) => {
-            let chip = egui::Frame::new()
-                .fill(hash_to_color(&group.hash))
-                .corner_radius(4.0)
-                .inner_margin(egui::Margin::symmetric(4, 0))
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(id.to_string())
-                            .color(egui::Color32::BLACK)
-                            .strong(),
-                    );
-                })
-                .response;
-            let mark = if keeper {
-                Some(ui.label(egui::RichText::new("✔ keep").color(KEEPER_COLOR)))
+        } => {
+            let galley = painter.layout_no_wrap(
+                id.to_string(),
+                font.clone(),
+                egui::Color32::BLACK,
+            );
+            let chip = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 0.5 * column.chip_width, rect.center().y),
+                egui::vec2(column.chip_width, galley.size().y),
+            );
+            painter.rect_filled(chip, 4.0, hash_to_color(&group.hash));
+            painter.galley(
+                chip.center() - 0.5 * galley.size(),
+                galley,
+                egui::Color32::BLACK,
+            );
+            let mark_x = rect.left() + column.mark_x;
+            if keeper {
+                text_at(mark_x, KEEPER_MARK.to_owned(), KEEPER_COLOR);
             } else if pending {
-                Some(
-                    ui.label(
-                        egui::RichText::new("✖")
-                            .color(role_color(ui.ctx(), FolderRole::PendingDeletion)),
-                    ),
-                )
-            } else {
-                None
-            };
-            let response = mark.map_or(chip.clone(), |mark| chip | mark);
+                let color = role_color(ui.ctx(), FolderRole::PendingDeletion);
+                text_at(mark_x, "✖".to_owned(), color);
+            }
             response.on_hover_ui(|ui| {
                 ui.label(member_tooltip(group, path, keepers, root));
             });
@@ -1251,10 +1295,11 @@ impl DuplicateFilesPane {
             let groups = current_groups(&self.groups, view, ctx.path_filter);
             let keepers = &*ctx.conflict_map_resolved;
             let keymap = ctx.keymap;
+            let group_column = GroupColumn::measure(ui, groups);
             let mut group_cell = |ui: &mut egui::Ui, node_id: FsNodeId| {
                 let cell = groups
                     .and_then(|groups| groups.cell(node_id, keepers, &pending_deletion.paths));
-                ui_group_cell(ui, cell, keepers, &root);
+                ui_group_cell(ui, &group_column, cell, keepers, &root);
             };
             let mut hash_cell = |ui: &mut egui::Ui, node_id: FsNodeId| {
                 if let Some(hash) = groups.and_then(|groups| groups.hash_of.get(&node_id)) {
@@ -1264,8 +1309,8 @@ impl DuplicateFilesPane {
                 }
             };
             let mut columns = vec![NodeColumn {
-                header: "Group",
-                width: GROUP_COLUMN_WIDTH,
+                header: GROUP_HEADER,
+                width: group_column.width,
                 cell: &mut group_cell,
             }];
             if ctx.duplicates_filter.hash_column {
