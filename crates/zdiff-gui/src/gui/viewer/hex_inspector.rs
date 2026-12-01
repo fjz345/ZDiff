@@ -205,12 +205,12 @@ pub fn inspector_ui(
     egui::CollapsingHeader::new("Value inspector")
         .default_open(true)
         .show(ui, |ui| {
-            let Some(offset) = cursor else {
-                ui.label("Click a byte or go to an offset");
-                return;
-            };
+            // Same height without a cursor: a first click must not move the rows under the pointer.
             ui.horizontal(|ui| {
-                ui.label(format!("Offset 0x{offset:X} ({offset})"));
+                ui.label(match cursor {
+                    Some(offset) => format!("Offset 0x{offset:X} ({offset})"),
+                    None => "Click a byte or go to an offset".to_string(),
+                });
                 for (label, value) in [
                     ("Little endian", Endian::Little),
                     ("Big endian", Endian::Big),
@@ -220,7 +220,10 @@ pub fn inspector_ui(
                     }
                 }
             });
-            let values = sides.map(|bytes| decode_all(bytes, offset, endian.get()));
+            let values = sides.map(|bytes| match cursor {
+                Some(offset) => decode_all(bytes, offset, endian.get()),
+                None => INSPECTOR_KINDS.map(|_| None),
+            });
             let rows = INSPECTOR_KINDS.len().div_ceil(2);
             egui::Grid::new("hex_inspector")
                 .num_columns(6)

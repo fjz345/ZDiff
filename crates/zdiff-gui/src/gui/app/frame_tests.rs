@@ -1583,3 +1583,49 @@ fn right_clicking_a_line_number_opens_the_same_menu_as_its_code() {
     assert!(!from_code.is_empty(), "right-clicking the code opened no menu");
     assert_eq!(menu_texts(&line_number), from_code);
 }
+
+fn loaded_hex_app(paths: &[PathBuf; 2]) -> (egui::Context, ZApp) {
+    let mut app = ZApp::new();
+    let state = app.state.as_mut().unwrap().ctx_mut();
+    state.file_1.set_path(UniversalPath::from(paths[0].clone()));
+    state.file_2.set_path(UniversalPath::from(paths[1].clone()));
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        if state.hex_processor.view_ctx().diff.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the hex diff never finished");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(viewers(&mut app).and_then(Viewers::pair), Some(ViewerKind::Hex));
+    for _ in 0..3 {
+        run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+    }
+    (ctx, app)
+}
+
+fn copied_text(output: &egui::FullOutput) -> Option<&str> {
+    output.platform_output.commands.iter().find_map(|command| match command {
+        egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+#[test]
+fn ctrl_c_after_a_difference_jump_copies_its_left_bytes_as_hex() {
+    let dir = tempdir().unwrap();
+    let source: Vec<u8> = (0..=255).collect();
+    let mut target = source.clone();
+    target[0x41..0x44].fill(0);
+    let paths = write_pair(dir.path(), "bin", &source, &target);
+    let (ctx, mut app) = loaded_hex_app(&paths);
+
+    app.state.as_mut().unwrap().ctx_mut().diff_processor.conflict_cursor.set(1);
+    run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+    let output = run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]).1;
+
+    assert_eq!(copied_text(&output), Some("41 42 43"));
+}
