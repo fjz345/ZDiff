@@ -745,7 +745,7 @@ impl TreeMap {
             painter.rect_stroke(cells[i].rect, 0.0, look.hovered, StrokeKind::Inside);
         }
 
-        let (mut select, mut open, mut pick_edit) = (None, None, None);
+        let (mut select, mut open, mut toggles) = (None, None, Vec::new());
         let cell_under = |clicked: bool| {
             clicked
                 .then(|| response.interact_pointer_pos())
@@ -763,9 +763,9 @@ impl TreeMap {
             let cell = cells[i];
             if picking {
                 let entry = tree.nodes[cell.node].row.map(|row| &rows[row]);
-                pick_edit = entry
-                    .filter(|_| cell.kind == CellKind::File)
-                    .map(|entry| PickEdit::Toggle(pick_of(entry)));
+                if let Some(entry) = entry.filter(|_| cell.kind == CellKind::File) {
+                    toggles = click_toggles(compare_picks, entry);
+                }
             } else if response.double_clicked() {
                 // The first click of a double click already acted, maybe on a layout it zoomed away.
                 let selected_file =
@@ -900,12 +900,18 @@ impl TreeMap {
         if let Some(edit) = menu_choice.pair_edit {
             file_pairs.request(edit);
         }
-        if let Some(edit) = menu_choice.pick_edit.or(pick_edit) {
+        let pick_edits: Vec<PickEdit> = match menu_choice.pick_edit {
+            Some(edit) => vec![edit],
+            None => toggles.into_iter().map(PickEdit::Toggle).collect(),
+        };
+        if !pick_edits.is_empty() {
+            ui.ctx().request_repaint();
+        }
+        for edit in pick_edits {
             if let Some(pair) = compare_picks.apply(edit) {
                 let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
                 *tool_message = open_picked_diff(views, &pair, diff_tool_config);
             }
-            ui.ctx().request_repaint();
         }
         if let Some(action) = menu_choice.action {
             apply_row_action(ui.ctx(), action, root_requests);
@@ -925,20 +931,34 @@ fn click_zooms(cell: MapCell, root: usize) -> bool {
     }
 }
 
-fn pick_of(entry: &VisibleRowTwoFolderDiff) -> Pick {
-    let side = left_else_right(entry);
-    Pick {
-        side: [Side::Folder1, Side::Folder2][side],
-        rel_path: entry.side_rel_path(side).to_owned(),
+fn click_toggles(picks: &ComparePicks, entry: &VisibleRowTwoFolderDiff) -> Vec<Pick> {
+    let mut sides: Vec<usize> = picked_sides(picks, entry).collect();
+    if sides.is_empty() {
+        sides.push(left_else_right(entry));
     }
+    sides
+        .into_iter()
+        .map(|side| Pick {
+            side: [Side::Folder1, Side::Folder2][side],
+            rel_path: entry.side_rel_path(side).to_owned(),
+        })
+        .collect()
 }
 
-fn is_picked(picks: &ComparePicks, entry: &VisibleRowTwoFolderDiff) -> bool {
+fn picked_sides(
+    picks: &ComparePicks,
+    entry: &VisibleRowTwoFolderDiff,
+) -> impl Iterator<Item = usize> {
     let ids = [entry.diff_state.first(), entry.diff_state.second()];
     [Side::Folder1, Side::Folder2]
         .into_iter()
         .enumerate()
-        .any(|(i, side)| ids[i].is_some() && picks.is_picked(side, entry.side_rel_path(i)))
+        .filter(move |&(i, side)| ids[i].is_some() && picks.is_picked(side, entry.side_rel_path(i)))
+        .map(|(i, _)| i)
+}
+
+fn is_picked(picks: &ComparePicks, entry: &VisibleRowTwoFolderDiff) -> bool {
+    picked_sides(picks, entry).next().is_some()
 }
 
 fn file_sizes(views: [Option<&FileSystemView>; 2], state: &DiffState) -> [u64; 2] {
@@ -1969,6 +1989,30 @@ mod tests {
         assert_eq!(map.message, None);
         map.click("b.bin");
         assert!(map.picks.is_empty());
+    }
+
+    #[test]
+    fn a_ctrl_click_on_an_outlined_box_unpicks_whichever_sides_are_picked() {
+        let mut map = MapHarness::new(&[("x.txt", 3000), ("y.txt", 1000)]);
+        let pick = |side| Pick {
+            side,
+            rel_path: "x.txt".to_owned(),
+        };
+        map.frame(Vec::new());
+        map.modifiers = egui::Modifiers::COMMAND;
+
+        map.picks.toggle(pick(Side::Folder2));
+        map.click("x.txt");
+        assert!(map.picks.is_empty(), "the right side, picked in the tree");
+
+        map.picks.toggle(pick(Side::Folder1));
+        map.picks.toggle(pick(Side::Folder2));
+        map.click("x.txt");
+        assert!(map.picks.is_empty(), "both sides");
+
+        map.click("x.txt");
+        assert!(map.picks.is_picked(Side::Folder1, "x.txt"));
+        assert!(!map.picks.is_picked(Side::Folder2, "x.txt"));
     }
 
     #[test]
