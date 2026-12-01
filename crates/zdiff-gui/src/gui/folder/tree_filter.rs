@@ -63,7 +63,7 @@ impl StateSet {
     };
     pub const PRESETS: [(Self, &'static str); 4] = [
         (Self::ALL, "All"),
-        (Self::DIFF, "Diff"),
+        (Self::DIFF, "Δ"),
         (Self::PAIRED, "=≠"),
         (Self::EQUAL, "="),
     ];

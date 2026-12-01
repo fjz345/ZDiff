@@ -345,7 +345,12 @@ pub fn draw_ui_folder_tree(
                 let row = row_cell(i);
                 // A scrolled side's max rect is shifted; its clip is the cell.
                 if entry.is_dir {
-                    fill_cell(ui, ui.clip_rect().x_range(), row_tint);
+                    let cell = if two_folder_mode {
+                        ui.clip_rect()
+                    } else {
+                        ui.max_rect()
+                    };
+                    fill_cell(ui, cell.x_range(), row_tint);
                 }
                 if let Some(guides) = &guides {
                     paint_guides(ui, guides[side].row(i));
@@ -417,11 +422,19 @@ pub fn draw_ui_folder_tree(
                             let i = row.index();
                             row.set_selected(selected_row == Some(i));
                             row.col(|ui| side_cell(i, 0, ui));
-                            for column in columns.iter_mut() {
+                            let count = columns.len();
+                            for (index, column) in columns.iter_mut().enumerate() {
                                 row.col(|ui| {
-                                    if let Some(node_id) =
-                                        visible_rows[drawn_rows[i]].diff_state.first()
-                                    {
+                                    let entry = &visible_rows[drawn_rows[i]];
+                                    if entry.is_dir {
+                                        let mut x = ui.max_rect().x_range();
+                                        // fill_cell pads both sides; the last column's padding would cover the scroll bar.
+                                        if index + 1 == count {
+                                            x.max -= 0.5 * ui.spacing().item_spacing.x;
+                                        }
+                                        fill_cell(ui, x, row_tint);
+                                    }
+                                    if let Some(node_id) = entry.diff_state.first() {
                                         (column.cell)(ui, node_id);
                                     }
                                 });

@@ -189,11 +189,17 @@ impl PathDiffPane {
 
             toolbar_group(ui, |ui| {
                 // Like the filter, the app reorders the rows on the next update.
-                toggle_button(
-                    ui,
-                    &mut ctx.tree_sort.flat,
-                    RichText::new("F").strong(),
-                    "Flat: list all entries by depth, then by the sorted column",
+                ui.add_enabled_ui(!ctx.diff_filter.lists_files(), |ui| {
+                    toggle_button(
+                        ui,
+                        &mut ctx.tree_sort.flat,
+                        RichText::new("☰").strong(),
+                        "Flat: list all entries by depth, then by the sorted column, instead of as a tree",
+                    );
+                })
+                .response
+                .on_disabled_hover_text(
+                    "Flat has no effect while parent folders are hidden: only the matching files are listed",
                 );
                 state_filter_button(ui, &mut ctx.diff_filter.states);
                 options_menu_button(ui, "Entry states", |ui| {
@@ -203,26 +209,30 @@ impl PathDiffPane {
                     toggle_button(
                         ui,
                         &mut ctx.diff_filter.show_parents,
-                        RichText::new("P").strong(),
-                        "Show parent folders: off lists only the matching files (needs a state filter other than All)",
+                        RichText::new("🗀").strong(),
+                        "Show parent folders: off lists only the matching files, without folders, so Flat has no effect",
                     );
-                });
+                })
+                .response
+                .on_disabled_hover_text(
+                    "Show parent folders needs a state filter other than All",
+                );
                 toggle_button(
                     ui,
                     ctx.likeness_bar,
-                    RichText::new("L").strong(),
+                    RichText::new("%").strong(),
                     "Likeness: how alike the two files of each pair are, measured in the background",
                 );
                 toggle_button(
                     ui,
                     ctx.details,
-                    RichText::new("D").strong(),
+                    RichText::new("🕒").strong(),
                     "Details: each side's size and modification time; a folder shows the total of the files shown below it",
                 );
                 toggle_button(
                     ui,
                     &mut ctx.tolerance.enabled,
-                    RichText::new("T").strong(),
+                    RichText::new("≈").strong(),
                     "Tolerance: differing files that pass every enabled criterion count as Similar (≈)",
                 );
                 options_menu_button(ui, "Tolerance criteria", |ui| {
@@ -426,7 +436,7 @@ fn state_filter_button(ui: &mut egui::Ui, states: &mut StateSet) {
         .map(state_class_glyphs)
         .collect();
     let tooltip = format!(
-        "Showing {}. Click cycles All, Diff (≠ − +), =≠ (no − +), = (= ≈)",
+        "Showing {}. Click cycles All, Δ Diff (≠ − +), =≠ (no − +), = (= ≈)",
         shown.join(" ")
     );
     if ui.add_sized(size, button).on_hover_text(tooltip).clicked() {
