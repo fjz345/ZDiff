@@ -137,20 +137,24 @@ impl FileDiffPane {
                     ) {
                         *ctx.toggle_all_request = true;
                     }
+                    let defaults = DiffBuilderOptions::default();
                     space_toggle_button(
                         ui,
                         &mut ctx.diff_options.ignore.whitespace,
+                        defaults.ignore.whitespace,
                         &hint(FileAction::IgnoreWhitespace, "Ignore Whitespace"),
                     );
-                    toggle_button(
+                    toggle_button_with_default(
                         ui,
                         &mut ctx.diff_options.ignore.comments,
+                        defaults.ignore.comments,
                         egui::RichText::new("//").monospace().strong(),
                         &hint(FileAction::IgnoreComments, "Ignore Comments"),
                     );
                     marker_toggle_button(
                         ui,
                         &mut ctx.diff_options.ignore.line_endings,
+                        defaults.ignore.line_endings,
                         "EOL",
                         &hint(
                             FileAction::IgnoreLineEndings,
@@ -160,6 +164,7 @@ impl FileDiffPane {
                     marker_toggle_button(
                         ui,
                         &mut ctx.diff_options.ignore.file_markers,
+                        defaults.ignore.file_markers,
                         "BOM",
                         &hint(
                             FileAction::IgnoreFileMarkers,
@@ -178,24 +183,27 @@ impl FileDiffPane {
                             "Ignore Regex: text matching these patterns is ignored and dimmed",
                         ),
                     );
-                    toggle_button(
+                    toggle_button_with_default(
                         ui,
                         &mut ctx.diff_options.highlight_rows,
+                        defaults.highlight_rows,
                         egui::RichText::new("▤").monospace().size(18.0),
                         &hint(FileAction::HighlightRows, "Highlight Rows"),
                     );
                     options_menu_button(ui, "Diff marks", |ui| {
                         diff_marks_checkboxes(ui, ctx.diff_options)
                     });
-                    toggle_button(
+                    toggle_button_with_default(
                         ui,
                         &mut ctx.diff_options.ghost_rows,
+                        defaults.ghost_rows,
                         egui::RichText::new("👻").strong(),
                         &hint(FileAction::GhostRows, "Ghost Rows"),
                     );
-                    toggle_button(
+                    toggle_button_with_default(
                         ui,
                         ctx.word_wrap,
+                        false,
                         egui::RichText::new("↩").strong(),
                         &hint(FileAction::WordWrap, "Word Wrap"),
                     );
@@ -211,7 +219,13 @@ impl FileDiffPane {
                         ui.add_enabled(false, button).on_disabled_hover_text(format!(
                             "{diff_only_hint}\nOff for a file shown alone: it has no changes to show"
                         ));
-                    } else if toggle_button(ui, &mut active, diff_only_label, &diff_only_hint) {
+                    } else if toggle_button_with_default(
+                        ui,
+                        &mut active,
+                        defaults.diff_only_with_extra_rows.is_some(),
+                        diff_only_label,
+                        &diff_only_hint,
+                    ) {
                         ctx.diff_options.diff_only_with_extra_rows =
                             active.then_some(DEFAULT_CONTEXT_ROWS);
                     }

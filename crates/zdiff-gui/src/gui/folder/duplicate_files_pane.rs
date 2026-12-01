@@ -21,7 +21,7 @@ use zcommon_ui::pane::loading_state;
 use zcommon_ui::pane::toolbar;
 use zcommon_ui::pane::toolbar_group;
 use zcommon_ui::style_window::role_color;
-use zcommon_ui::toggle::toggle_button;
+use zcommon_ui::toggle::toggle_button_with_default;
 use zdiff_folder::conflict::DuplicateGroup;
 use zdiff_folder::conflict::SizedFile;
 use zdiff_folder::conflict::execute_resolution;
@@ -1228,16 +1228,12 @@ impl DuplicateFilesPane {
 
             toolbar(ui, |ui| {
                 let filter = &mut *ctx.duplicates_filter;
-                toggle_button(
-                    ui,
-                    &mut filter.duplicates_only,
-                    egui::RichText::new("D").strong(),
-                    "Duplicates only: hide files without a duplicate and folders without one below",
-                );
+                let defaults = DuplicatesFilter::default();
                 ui.add_enabled_ui(!filter.diff_filter().lists_files(), |ui| {
-                    toggle_button(
+                    toggle_button_with_default(
                         ui,
                         &mut ctx.tree_sort.flat,
+                        TreeSort::default().flat,
                         egui::RichText::new("☰").strong(),
                         "Flat: list all entries by depth, then by the sorted column, instead of as a tree (shared with the folder view)",
                     );
@@ -1247,19 +1243,28 @@ impl DuplicateFilesPane {
                     "Flat has no effect while parent folders are hidden: only the files with a duplicate are listed",
                 );
                 ui.add_enabled_ui(filter.duplicates_only, |ui| {
-                    toggle_button(
+                    toggle_button_with_default(
                         ui,
                         &mut filter.show_parents,
+                        defaults.show_parents,
                         egui::RichText::new("🗀").strong(),
                         "Show parent folders: off lists only the files with a duplicate, without folders, so Flat has no effect",
                     );
                 })
                 .response
                 .on_disabled_hover_text("Show parent folders needs Duplicates only");
-                toggle_button(
+                toggle_button_with_default(
+                    ui,
+                    &mut filter.duplicates_only,
+                    defaults.duplicates_only,
+                    egui::RichText::new("🗐").strong(),
+                    "Duplicates only: hide files without a duplicate and folders without one below",
+                );
+                toggle_button_with_default(
                     ui,
                     &mut filter.hash_column,
-                    egui::RichText::new("H").strong(),
+                    defaults.hash_column,
+                    egui::RichText::new("#").strong(),
                     "Hash column: show the hash of each hashed file",
                 );
             });

@@ -108,7 +108,7 @@ pub struct FolderState {
     pub diff_filter: DiffFilter,
     #[serde(default)]
     pub duplicates_filter: DuplicatesFilter,
-    #[serde(default)]
+    #[serde(default = "default_likeness_bar")]
     pub likeness_bar: bool,
     #[serde(default)]
     pub details: bool,
@@ -885,10 +885,26 @@ pub fn root_of_side(side: &UniversalPath) -> Option<PathBuf> {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+pub(crate) fn default_likeness_bar() -> bool {
+    true
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct FolderView {
     state: FolderState,
     panes: FolderPanes,
+}
+
+impl Default for FolderView {
+    fn default() -> Self {
+        Self {
+            state: FolderState {
+                likeness_bar: default_likeness_bar(),
+                ..Default::default()
+            },
+            panes: FolderPanes::default(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2073,7 +2089,25 @@ mod tests {
     }
 
     #[test]
-    fn a_state_saved_before_the_likeness_bar_existed_loads_it_off() {
+    fn a_saved_likeness_bar_off_stays_off() {
+        let state = FolderState {
+            likeness_bar: false,
+            ..Default::default()
+        };
+
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: FolderState = serde_json::from_str(&json).unwrap();
+
+        assert!(!restored.likeness_bar);
+    }
+
+    #[test]
+    fn a_fresh_folder_view_shows_the_likeness_bar() {
+        assert!(FolderView::default().state.likeness_bar);
+    }
+
+    #[test]
+    fn a_state_saved_before_the_likeness_bar_existed_loads_it_on() {
         let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
         json.as_object_mut()
             .unwrap()
@@ -2082,7 +2116,7 @@ mod tests {
 
         let restored: FolderState = serde_json::from_value(json).unwrap();
 
-        assert!(!restored.likeness_bar);
+        assert!(restored.likeness_bar);
     }
 
     #[test]

@@ -30,7 +30,7 @@ GUI for the zdiff and zdiff-folder crates: file diff, folder diff and 3-way merg
     - Likeness bar at the right end of the toolbar (the same bar as the folder diff's), followed by its metric: a dropdown where the viewer offers a choice (Text: Lines or Tokens; Image: the pixel metric), otherwise the measure's name as plain text, explained on hover (Hex: Bytes; Audio: RMS; Video: Frames). Hover the bar for the formula and where the pair differs (a strip of changed lines per side, unequal bytes or the sample difference's peak, or for images a thumbnail of the difference map under the current metric). Formulas: Text: matching lines, or tokens with the Token phase on, both honoring the ignore options (persisted); Hex: equal bytes at the same offset; Image: pixels within the tolerance under the image metric (the same setting as the image toolbar's Metric); Audio: 1 - RMS(left - right) / (RMS(left) + RMS(right)); Video: 1 - the timeline's mean frame difference / 255
     - Revert a hunk on disk, with undo/redo (refused after an external change); read-only Perforce files are offered a `p4 edit`
     - Occurrence highlight: selecting text in a row highlights its other occurrences in the visible rows, on both sides
-    - Diff options (toolbar; icon or short text toggles with tooltips, the same toolbar look as the folder diff)
+    - Diff options (toolbar; icon or short text toggles with tooltips, the same toolbar look as the folder diff). A right-click resets a toggle to its default, and the viewer, text mode, hex mode and likeness metric dropdowns to Auto, Side by side, Bytes and the default metric (Lines, Exact); All, .* and the ⏷ and PDB menus ignore a right-click
         + Ignore whitespace (␣), comments (//), and regex patterns (.*, with Clear, presets and Whole lines); ignored regex matches are dimmed. Patterns match per line and never a line break; Whole lines (off by default) also ignores the indentation and line break of a line holding nothing but matches and blanks, so such lines compare as gone while whitespace counts
         + Ignore line endings (EOL, Alt+E): CRLF, LF and CR compare equal. EOL and BOM are drawn as bordered tags: they name markers, not text
         + Ignore file markers (BOM, Alt+M): a UTF-8 BOM at the start and the presence of a final line break
@@ -93,11 +93,11 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - Find with highlighted names
     - Blacklist and whitelist filters with presets
     - PDBs are compared by bytes here, so a rebuild always differs; open the row for the PDB viewer
-* Toolbar, in the file toolbar's place: Tree | Map | Duplicates, Collapse All (Expand All once anything is folded) / Expand Diffs Only and the option toggles in one row, the filters below. In a narrow window its groups wrap onto more rows instead of clipping
+* Toolbar, in the file toolbar's place: Tree | Map | Duplicates, Collapse All (Expand All once anything is folded) / Expand Diffs Only and the option toggles in one row, the filters below. In a narrow window its groups wrap onto more rows instead of clipping. A right-click resets an option toggle to its default and the state filter to All (≈ only turns off; its criteria stay)
     - ☰: flat list by depth instead of a tree; no effect (greyed) while a state filter lists only the matching files
-    - State filter, labelled with its preset: a click cycles All, Δ (Diff: hides the equal entries), =≠ (hides entries on one side only), = (same or similar); its ⏷ ticks Equal, Changed (also not compared yet), Left only, Right only (Custom when no preset matches; the last ticked box stays). A folder on both sides shows only for the entries kept below it
     - 🗀: show parent folders (with a state filter); off lists only the matching files
-    - %: likeness bar, how alike each pair is (lines, pixels or bytes); hovering a file's bar shows where it differs, computed on the first hover: text a strip of changed lines per side, binary a strip of unequal bytes, images a thumbnail of the per-pixel difference
+    - State filter, labelled with its preset: a click cycles All, Δ (Diff: hides the equal entries), =≠ (hides entries on one side only), = (same or similar); its ⏷ ticks Equal, Changed (also not compared yet), Left only, Right only (Custom when no preset matches; the last ticked box stays). A folder on both sides shows only for the entries kept below it
+    - %: likeness bar, how alike each pair is (lines, pixels or bytes), measured in the background (on by default); hovering a file's bar shows where it differs, computed on the first hover: text a strip of changed lines per side, binary a strip of unequal bytes, images a thumbnail of the per-pixel difference
     - 🕒: details, each side's size and modification time right-aligned in its column (off by default); a folder shows the total size of the files the tree shows below it (filters and find apply, as in the map)
     - ≈: tolerance, differing files that pass the size, modification time or likeness criteria count as Similar
 * Map view (Ctrl+M toggles Tree and Map)
@@ -110,7 +110,7 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - Scroll (or Ctrl+scroll, pinch) zooms about the pointer, so boxes merged into `+N` and closed folders open up into named boxes; drag pans a zoomed map; middle-click, the Fit button, Backspace or the mouse back button show the whole folder again, and every folder change starts fitted
 * Duplicates view (Ctrl+Shift+D toggles it with the folder diff): finds duplicate files in the left folder
     - Size collisions hashed in the background, with progress and Cancel
-    - Duplicate groups shown inline in the tree; Duplicates only (D), Flat (☰), Show parent folders (🗀) and Hash column (H) toggles, Flat greyed while only the files with a duplicate are listed
+    - Duplicate groups shown inline in the tree; Flat (☰), Show parent folders (🗀), Duplicates only (🗐) and Hash column (#) toggles, Flat greyed while only the files with a duplicate are listed; a right-click resets a toggle to its default
     - Keep this, next/previous group, then Resolve recycles the non-keepers
 * External diff tools (Options > External Diff Tools, on a folder pair)
     - Tools window with presets (zdiff-gui, TortoiseMerge, WinMerge, Beyond Compare, p4merge, VS Code, ...; on Linux and macOS Meld, KDiff3, VS Code, Beyond Compare, p4merge, and FileMerge on macOS), argument templates, rules and a Test button

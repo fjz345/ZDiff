@@ -8,7 +8,7 @@ use std::sync::{
 
 use eframe::egui;
 use zcommon::job::Job;
-use zcommon_ui::toggle::toggle_button;
+use zcommon_ui::toggle::{reset_on_right_click, reset_tooltip, toggle_button};
 use zdiff::{cached_file::CachedFile, lexer::RawToken};
 
 use super::hex::is_same_side;
@@ -53,13 +53,19 @@ impl Default for HexSettings {
 }
 
 pub fn hex_mode_ui(ui: &mut egui::Ui, settings: &mut HexSettings) {
-    egui::ComboBox::from_id_salt("hex_mode")
+    let response = egui::ComboBox::from_id_salt("hex_mode")
         .selected_text(settings.mode.label())
         .show_ui(ui, |ui| {
             for mode in HexMode::ALL {
                 ui.selectable_value(&mut settings.mode, mode, mode.label());
             }
-        });
+        })
+        .response
+        .on_hover_text(reset_tooltip(
+            "Bytes: the hex dump; Strings: each side's printable strings as text",
+            HexMode::default().label(),
+        ));
+    reset_on_right_click(&response, &mut settings.mode, HexMode::default());
     if settings.mode == HexMode::Strings {
         ui.add(
             egui::DragValue::new(&mut settings.min_string_len)
