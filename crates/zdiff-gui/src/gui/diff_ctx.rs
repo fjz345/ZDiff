@@ -1265,6 +1265,7 @@ pub struct DiffProcessor {
     pin_hashes: [Option<Blake3Hash>; 2],
     pin_strings_view: bool,
     pins_stale: bool,
+    other_view_pins: (Vec<Pin>, bool, [Option<Blake3Hash>; 2]),
     pub find_cursor: ClampedCursor,
     pub find_ctx: FindCtx,
     find_job: Job<(FindCtx, Arc<PrecomputedFileRows>)>,
@@ -1299,6 +1300,7 @@ impl Default for DiffProcessor {
             pin_hashes: Default::default(),
             pin_strings_view: false,
             pins_stale: false,
+            other_view_pins: Default::default(),
             in_progress_input: None,
             find_cursor: ClampedCursor::default(),
             find_ctx: FindCtx::default(),
@@ -1379,12 +1381,18 @@ impl DiffProcessor {
         // By path, not by the input's hash equality: a reload of the same file keeps its pins.
         let paths = [&input.file_1, &input.file_2].map(|f| f.as_ref().map(|f| f.path.clone()));
         let hashes = [&input.file_1, &input.file_2].map(|f| f.as_ref().map(|f| f.hash));
+        if input.strings_view != std::mem::replace(&mut self.pin_strings_view, input.strings_view) {
+            let current = (std::mem::take(&mut self.pins), self.pins_stale, self.pin_hashes);
+            (self.pins, self.pins_stale, self.pin_hashes) =
+                std::mem::replace(&mut self.other_view_pins, current);
+        }
         let path_changed = paths != std::mem::replace(&mut self.pin_paths, paths.clone());
+        if path_changed {
+            self.other_view_pins = Default::default();
+        }
         let hash_changed = hashes != std::mem::replace(&mut self.pin_hashes, hashes);
-        let view_changed =
-            input.strings_view != std::mem::replace(&mut self.pin_strings_view, input.strings_view);
         // The strings view diffs other lines under the same paths, renumbered by each extraction.
-        if path_changed || view_changed || (input.strings_view && hash_changed) {
+        if path_changed || (input.strings_view && hash_changed) {
             if !self.pins.is_empty() {
                 log::info!("Pinned lines replaced, clearing {} pins", self.pins.len());
             }
@@ -4710,10 +4718,11 @@ mod tests {
             }
 
             #[test]
-            fn switching_between_the_text_and_the_strings_view_clears_the_pins() {
+            fn the_text_and_the_strings_view_keep_their_own_pins_across_a_switch() {
                 let dir = tempfile::tempdir().unwrap();
                 let left = write(&dir.path().join("l.txt"), "a\nb\n");
-                let right = write(&dir.path().join("r.txt"), "x\na\nb\n");
+                let right_path = dir.path().join("r.txt");
+                let right = write(&right_path, "x\na\nb\n");
                 let strings = strings_input(dir.path(), "aaaa\nbbbb", "xxxx\naaaa\nbbbb");
                 let mut processor = DiffProcessor::default();
                 diff(&mut processor, &input(&left, &right));
@@ -4727,9 +4736,22 @@ mod tests {
                 processor.set_pins(vec![pin(1, 0)]);
                 diff(&mut processor, &strings);
                 let ctx = diff(&mut processor, &input(&left, &right));
-                assert!(processor.pins().is_empty());
-                assert!(ctx.input.pins.is_empty());
+                assert_eq!(processor.pins(), [pin(0, 0)]);
+                assert_eq!(ctx.input.pins, [pin(0, 0)]);
                 assert!(!processor.pins_stale());
+
+                let ctx = diff(&mut processor, &strings);
+                assert_eq!(ctx.input.pins, [pin(1, 0)]);
+
+                let changed = write(&right_path, "y\nx\na\nb\n");
+                diff(&mut processor, &input(&left, &changed));
+                assert_eq!(processor.pins(), [pin(0, 0)]);
+                assert!(processor.pins_stale());
+
+                let other = write(&dir.path().join("o.txt"), "x\na\nb\n");
+                diff(&mut processor, &input(&left, &other));
+                diff(&mut processor, &strings);
+                assert!(processor.pins().is_empty());
             }
 
             #[test]
