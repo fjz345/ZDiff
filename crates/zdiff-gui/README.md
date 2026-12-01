@@ -97,7 +97,7 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - ☰: flat list by depth instead of a tree; no effect (greyed) while a state filter lists only the matching files
     - 🗀: show parent folders (with a state filter); off lists only the matching files
     - State filter, labelled with its preset: a click cycles All, Δ (Diff: hides the equal entries), =≠ (hides entries on one side only), = (same or similar); its ⏷ ticks Equal, Changed (also not compared yet), Left only, Right only (Custom when no preset matches; the last ticked box stays). A folder on both sides shows only for the entries kept below it
-    - %: likeness bar, how alike each pair is (lines, pixels or bytes); hovering a file's bar shows where it differs, computed on the first hover: text a strip of changed lines per side, binary a strip of unequal bytes, images a thumbnail of the per-pixel difference
+    - %: likeness bar, how alike each pair is (lines, pixels or bytes), measured in the background (on by default); hovering a file's bar shows where it differs, computed on the first hover: text a strip of changed lines per side, binary a strip of unequal bytes, images a thumbnail of the per-pixel difference
     - 🕒: details, each side's size and modification time right-aligned in its column (off by default); a folder shows the total size of the files the tree shows below it (filters and find apply, as in the map)
     - ≈: tolerance, differing files that pass the size, modification time or likeness criteria count as Similar
 * Map view (Ctrl+M toggles Tree and Map)
