@@ -1,9 +1,12 @@
 //! Hex viewer: offset-aligned byte comparison computed off the UI thread, drawn as rows of
 //! 16 bytes (offset, hex, ASCII) per side. Rows are built only for the visible window.
 
-use std::{cell::Cell, ops::Range};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+};
 
-use eframe::egui::{self, Color32, FontId, text::LayoutJob};
+use eframe::egui::{self, Color32, FontId, text::LayoutJob, text_selection::LabelSelectionState};
 use zcommon::job::Job;
 use zcommon_ui::{style_window::role_color, table::SplitColumn};
 use zdiff::hex::{HexDiff, HexSide, hex_diff};
@@ -11,6 +14,8 @@ use zdiff::hex::{HexDiff, HexSide, hex_diff};
 use super::{
     Likeness,
     hex_inspector::{Endian, InspectorKind, decode, inspector_ui},
+    hex_recognize::{describe, recognized_in},
+    hex_select::{ByteSelection, CopyFormat, SelectMode, ascii_char, selection_text, side_hex_text},
 };
 use crate::{
     diff_ctx::ScrollSpan,
@@ -60,12 +65,13 @@ pub fn hex_row_for_offset(offset: usize) -> usize {
     offset / HEX_ROW_BYTES
 }
 
+const HEX_START: usize = 10;
+const HEX_END: usize = HEX_START + HEX_ROW_BYTES * 3 + 1;
+const ASCII_START: usize = HEX_END + 1;
+
 /// The byte of a row drawn at character `column` of `side_row_job`'s text, in either the hex or the
 /// ASCII part. The separators belong to the byte before them.
 pub fn hex_byte_at_column(column: usize) -> Option<usize> {
-    const HEX_START: usize = 10;
-    const HEX_END: usize = HEX_START + HEX_ROW_BYTES * 3 + 1;
-    const ASCII_START: usize = HEX_END + 1;
     if (HEX_START..HEX_END).contains(&column) {
         let rel = column - HEX_START;
         let half = HEX_ROW_BYTES / 2;
@@ -78,6 +84,28 @@ pub fn hex_byte_at_column(column: usize) -> Option<usize> {
         let ascii = column.checked_sub(ASCII_START)?;
         (ascii < HEX_ROW_BYTES).then_some(ascii)
     }
+}
+
+fn hex_column(byte: usize) -> usize {
+    HEX_START + byte * 3 + usize::from(byte >= HEX_ROW_BYTES / 2)
+}
+
+fn selected_columns(selected: &[bool; HEX_ROW_BYTES]) -> Vec<Range<usize>> {
+    let mut columns = Vec::new();
+    let mut byte = 0;
+    while byte < HEX_ROW_BYTES {
+        if !selected[byte] {
+            byte += 1;
+            continue;
+        }
+        let first = byte;
+        while byte < HEX_ROW_BYTES && selected[byte] {
+            byte += 1;
+        }
+        columns.push(hex_column(first)..hex_column(byte - 1) + 2);
+        columns.push(ASCII_START + first..ASCII_START + byte);
+    }
+    columns
 }
 
 pub const HEX_PAGE_ROWS: usize = 16;
@@ -120,6 +148,19 @@ pub fn cursor_move_for(key: egui::Key, modifiers: egui::Modifiers) -> Option<Cur
         Key::End => CursorMove::RowEnd,
         _ => return None,
     })
+}
+
+pub fn extend_move_for(key: egui::Key, modifiers: egui::Modifiers) -> Option<CursorMove> {
+    if !modifiers.shift {
+        return None;
+    }
+    cursor_move_for(
+        key,
+        egui::Modifiers {
+            shift: false,
+            ..modifiers
+        },
+    )
 }
 
 pub fn moved_cursor(cursor: Option<usize>, step: CursorMove, len: usize) -> Option<usize> {
@@ -306,6 +347,12 @@ pub struct HexDiffProcessor {
     highlight: Option<Range<usize>>,
     /// A byte clicked this frame, taken as the cursor at the next `scroll_to_row`.
     cursor_click: Cell<Option<usize>>,
+    /// Applied after `cursor_click`.
+    select_events: RefCell<Vec<(usize, SelectMode)>>,
+    selection: ByteSelection,
+    drag_side: Cell<Option<usize>>,
+    drag_row: Option<usize>,
+    copy_side: Cell<usize>,
     endian: Cell<Endian>,
     inspector_hover: Cell<Option<InspectorKind>>,
 }
@@ -324,6 +371,11 @@ impl Default for HexDiffProcessor {
             last_nav: None,
             highlight: None,
             cursor_click: Cell::new(None),
+            select_events: RefCell::new(Vec::new()),
+            selection: ByteSelection::default(),
+            drag_side: Cell::new(None),
+            drag_row: None,
+            copy_side: Cell::new(0),
             endian: Cell::new(Endian::default()),
             inspector_hover: Cell::new(None),
         }
@@ -366,6 +418,11 @@ impl HexDiffProcessor {
         self.last_nav = None;
         self.highlight = None;
         self.cursor_click.set(None);
+        self.select_events.take();
+        self.selection.clear();
+        self.drag_side.set(None);
+        self.drag_row = None;
+        self.copy_side.set(0);
 
         if let (Some(file_1), Some(file_2)) = (&self.file_1, &self.file_2) {
             log::info!(
@@ -406,15 +463,24 @@ impl HexDiffProcessor {
     pub fn clear_highlight(&mut self) {
         self.goto_offset = None;
         self.highlight = None;
+        self.selection.clear();
     }
 
     /// The rows to scroll to this frame, from a pending goto or a changed conflict cursor (goto
     /// wins, as in the text viewer), and highlights the target bytes.
     pub fn scroll_to_row(&mut self, conflict_cursor: usize) -> Option<ScrollSpan> {
         self.inspector_hover.set(None);
-        if let Some(offset) = self.cursor_click.take() {
-            self.highlight = Some(offset..offset + 1);
+        let click = self.cursor_click.take();
+        let events = self.select_events.take();
+        for (offset, mode) in click.map(|offset| (offset, SelectMode::Replace)).into_iter().chain(events) {
+            self.selection.apply(offset, mode);
+            let active = self.selection.active();
+            self.highlight = Some(active..active + 1);
         }
+        self.drag_row = self
+            .drag_side
+            .get()
+            .map(|_| hex_row_for_offset(self.selection.active()));
         let nav = self
             .diff
             .as_ref()
@@ -426,6 +492,7 @@ impl HexDiffProcessor {
         let goto = self.goto_offset.take().map(|offset| offset..offset + 1);
         let target = goto.or(nav.filter(|_| nav_changed))?;
         let span = hex_rows_span(&target);
+        self.selection.select_range(target.clone());
         self.highlight = Some(target);
         Some(span)
     }
@@ -453,8 +520,14 @@ impl HexDiffProcessor {
             highlight: self.highlight.clone(),
             cursor: self.cursor(),
             cursor_click: &self.cursor_click,
+            select_events: &self.select_events,
+            selection: &self.selection,
+            drag_side: &self.drag_side,
+            drag_row: self.drag_row,
+            copy_side: &self.copy_side,
             endian: &self.endian,
             inspector_hover: &self.inspector_hover,
+            recognize: false,
         }
     }
 }
@@ -469,8 +542,14 @@ pub struct HexViewCtx<'a> {
     pub highlight: Option<Range<usize>>,
     pub cursor: Option<usize>,
     pub cursor_click: &'a Cell<Option<usize>>,
+    pub select_events: &'a RefCell<Vec<(usize, SelectMode)>>,
+    pub selection: &'a ByteSelection,
+    pub drag_side: &'a Cell<Option<usize>>,
+    pub drag_row: Option<usize>,
+    pub copy_side: &'a Cell<usize>,
     pub endian: &'a Cell<Endian>,
     pub inspector_hover: &'a Cell<Option<InspectorKind>>,
+    pub recognize: bool,
 }
 
 impl HexViewCtx<'_> {
@@ -489,11 +568,16 @@ impl HexViewCtx<'_> {
 
     /// The row to keep visible; the cursor itself moves next frame, like a click.
     pub fn cursor_keys_ui(&self, ui: &egui::Ui) -> Option<usize> {
-        if ui.ctx().wants_keyboard_input() {
-            return None;
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.drag_side.set(None);
         }
+        let drag_row = self.drag_side.get().and(self.drag_row);
+        if ui.ctx().wants_keyboard_input() {
+            return drag_row;
+        }
+        self.copy_ui(ui);
         let len = byte_len(self);
-        let moved = ui.input(|i| {
+        let steps: Vec<(CursorMove, SelectMode)> = ui.input(|i| {
             i.events
                 .iter()
                 .filter_map(|event| match event {
@@ -502,16 +586,43 @@ impl HexViewCtx<'_> {
                         pressed: true,
                         modifiers,
                         ..
-                    } => cursor_move_for(*key, *modifiers),
+                    } => cursor_move_for(*key, *modifiers)
+                        .map(|step| (step, SelectMode::Replace))
+                        .or_else(|| {
+                            extend_move_for(*key, *modifiers).map(|step| (step, SelectMode::Extend))
+                        }),
                     _ => None,
                 })
-                .fold(None, |moved: Option<usize>, step| {
-                    moved_cursor(moved.or(self.cursor), step, len)
-                })
-        })?;
-        self.cursor_click.set(Some(moved));
+                .collect()
+        });
+        let mut moved = None;
+        for (step, mode) in steps {
+            let Some(to) = moved_cursor(moved.or(self.cursor), step, len) else {
+                continue;
+            };
+            moved = Some(to);
+            self.select_events.borrow_mut().push((to, mode));
+        }
+        let Some(moved) = moved else {
+            return drag_row;
+        };
         ui.ctx().request_repaint();
         Some(hex_row_for_offset(moved))
+    }
+
+    fn copy_ui(&self, ui: &egui::Ui) {
+        let copy = ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::Copy)));
+        if !copy
+            || self.selection.ranges().is_empty()
+            || ui.ctx().plugin::<LabelSelectionState>().lock().has_selection()
+        {
+            return;
+        }
+        let sides = [self.file_1, self.file_2].map(|f| f.map_or(&[][..], |f| f.bytes()));
+        match side_hex_text(sides, self.copy_side.get(), self.selection.ranges()) {
+            Some(text) => ui.ctx().copy_text(text),
+            None => log::info!("Copy: the selection is past the end of both sides"),
+        }
     }
 
     fn hover_span(&self, bytes: &[u8]) -> Option<Range<usize>> {
@@ -583,7 +694,7 @@ pub fn cell(ui: &mut egui::Ui, ctx: &HexViewCtx, row_index: usize, column: Split
     match column {
         SplitColumn::Left => {
             if ctx.file_1.is_some() {
-                side_row_label(ui, ctx, bytes_1, &states_1(), row_index);
+                side_row_label(ui, ctx, 0, bytes_1, &states_1(), row_index);
             }
         }
         SplitColumn::Center => {
@@ -606,7 +717,7 @@ pub fn cell(ui: &mut egui::Ui, ctx: &HexViewCtx, row_index: usize, column: Split
         }
         SplitColumn::Right => {
             if ctx.file_2.is_some() {
-                side_row_label(ui, ctx, bytes_2, &states_2(), row_index);
+                side_row_label(ui, ctx, 1, bytes_2, &states_2(), row_index);
             }
         }
     }
@@ -615,6 +726,7 @@ pub fn cell(ui: &mut egui::Ui, ctx: &HexViewCtx, row_index: usize, column: Split
 fn side_row_label(
     ui: &mut egui::Ui,
     ctx: &HexViewCtx,
+    side: usize,
     bytes: &[u8],
     states: &[HexByteState; HEX_ROW_BYTES],
     row: usize,
@@ -634,6 +746,8 @@ fn side_row_label(
         high: color(FileRole::HexByteHigh),
         full: color(FileRole::HexByteFull),
     };
+    let selection_color = color(FileRole::HexSelection);
+    let recognized_color = color(FileRole::HexRecognized);
     let job = side_row_job(
         bytes,
         states,
@@ -647,20 +761,143 @@ fn side_row_label(
         egui::Label::new(job)
             .selectable(false)
             .extend()
-            .sense(egui::Sense::click()),
+            .sense(egui::Sense::click_and_drag()),
     );
-    if !response.clicked() {
-        return;
-    }
-    let Some(pos) = response.interact_pointer_pos() else {
-        return;
+    let rect = response.rect;
+    let row_start = row * HEX_ROW_BYTES;
+    let len = byte_len(ctx);
+    let column_at = |x: f32| ((x - rect.min.x) / char_width).max(0.0) as usize;
+    let offset_at = |x: f32| {
+        hex_byte_at_column(column_at(x))
+            .map(|byte| row_start + byte)
+            .filter(|&offset| offset < len)
     };
-    let column = ((pos.x - response.rect.min.x) / char_width).max(0.0) as usize;
-    if let Some(byte) = hex_byte_at_column(column) {
-        let offset = row * HEX_ROW_BYTES + byte;
-        if offset < byte_len(ctx) {
-            ctx.cursor_click.set(Some(offset));
+
+    if !ctx.selection.ranges().is_empty() {
+        let selected = std::array::from_fn(|i| {
+            states[i] != HexByteState::Missing && ctx.selection.contains(row_start + i)
+        });
+        for columns in selected_columns(&selected) {
+            let x = |column: usize| rect.min.x + column as f32 * char_width;
+            let shade = egui::Rect::from_x_y_ranges(x(columns.start)..=x(columns.end), rect.y_range());
+            ui.painter().rect_filled(shade, 0.0, selection_color);
+        }
+    }
+
+    let recognized = match ctx.recognize {
+        true => recognized_in(bytes, row_start..row_start + HEX_ROW_BYTES),
+        false => Vec::new(),
+    };
+    for sequence in &recognized {
+        let marked = std::array::from_fn(|i| sequence.bytes.contains(&(row_start + i)));
+        for columns in selected_columns(&marked) {
+            let x = |column: usize| rect.min.x + column as f32 * char_width;
+            let bar = egui::Rect::from_x_y_ranges(
+                x(columns.start) + 1.0..=x(columns.end) - 1.0,
+                rect.min.y..=rect.min.y + 2.0,
+            );
+            ui.painter().rect_filled(bar, 0.0, recognized_color);
+        }
+    }
+
+    let (pressed, primary_down, press_origin, modifiers) = ui.input(|i| {
+        let pointer = &i.pointer;
+        (pointer.primary_pressed(), pointer.primary_down(), pointer.press_origin(), i.modifiers)
+    });
+    // A tap releasing in its press frame is only `clicked`: egui drops the button-down state.
+    if pressed
+        && (response.is_pointer_button_down_on() || (response.clicked() && !primary_down))
+        && let Some(offset) = response.interact_pointer_pos().and_then(|pos| offset_at(pos.x))
+    {
+        ctx.copy_side.set(side);
+        match select_mode(modifiers) {
+            SelectMode::Replace => ctx.cursor_click.set(Some(offset)),
+            mode => ctx.select_events.borrow_mut().push((offset, mode)),
+        }
+        ui.ctx().request_repaint();
+    }
+    if response.drag_started() && press_origin.and_then(|pos| offset_at(pos.x)).is_some() {
+        ctx.drag_side.set(Some(side));
+    }
+    if ctx.drag_side.get() == Some(side) {
+        if !primary_down {
+            ctx.drag_side.set(None);
+        } else if let Some(pos) = ui.input(|i| i.pointer.latest_pos())
+            && len > 0
+        {
+            let pitch = rect.height() + ui.spacing().item_spacing.y;
+            let rows_down = ((pos.y - rect.min.y) / pitch).floor() as isize;
+            let last_row = hex_row_for_offset(len - 1) as isize;
+            let target_row = (row as isize + rows_down).clamp(0, last_row) as usize;
+            let column = column_at(pos.x);
+            let byte = hex_byte_at_column(column).unwrap_or(match column < HEX_START {
+                true => 0,
+                false => HEX_ROW_BYTES - 1,
+            });
+            let event = ((target_row * HEX_ROW_BYTES + byte).min(len - 1), SelectMode::Extend);
+            let mut events = ctx.select_events.borrow_mut();
+            if events.last() != Some(&event) {
+                events.push(event);
+            }
             ui.ctx().request_repaint();
+        }
+    }
+
+    if response.secondary_clicked()
+        && let Some(offset) = response.interact_pointer_pos().and_then(|pos| offset_at(pos.x))
+    {
+        ctx.copy_side.set(side);
+        if !ctx.selection.contains(offset) {
+            ctx.cursor_click.set(Some(offset));
+        }
+    }
+    response.context_menu(|ui| copy_menu(ui, ctx.selection.ranges(), bytes));
+    if let Some(name) = response
+        .hover_pos()
+        .and_then(|pos| offset_at(pos.x))
+        .and_then(|offset| describe(&recognized, bytes, offset))
+    {
+        response.on_hover_text_at_pointer(name);
+    }
+}
+
+fn select_mode(modifiers: egui::Modifiers) -> SelectMode {
+    match (modifiers.command, modifiers.shift) {
+        (false, false) => SelectMode::Replace,
+        (false, true) => SelectMode::Extend,
+        (true, false) => SelectMode::Toggle,
+        (true, true) => SelectMode::AddExtend,
+    }
+}
+
+fn copy_menu(ui: &mut egui::Ui, ranges: &[Range<usize>], bytes: &[u8]) {
+    let copy_keys = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
+        egui::Modifiers::COMMAND,
+        egui::Key::C,
+    ));
+    let on_side = ranges.iter().any(|range| range.start < bytes.len());
+    for (label, format) in [
+        ("Copy Hex", CopyFormat::Hex),
+        ("Copy ASCII", CopyFormat::Ascii),
+        ("Copy Offset", CopyFormat::Offset),
+    ] {
+        let unavailable = match format {
+            _ if ranges.is_empty() => Some("No bytes selected"),
+            CopyFormat::Hex | CopyFormat::Ascii if !on_side => Some("No bytes on this side"),
+            _ => None,
+        };
+        let mut button = egui::Button::new(label);
+        if format == CopyFormat::Hex {
+            button = button.shortcut_text(copy_keys.as_str());
+        }
+        let response = ui.add_enabled(unavailable.is_none(), button);
+        if let Some(reason) = unavailable {
+            response.on_disabled_hover_text(reason);
+        } else if response.clicked() {
+            if let Some(text) = selection_text(bytes, ranges, format) {
+                ui.ctx().copy_text(text);
+            }
+            ui.close();
         }
     }
 }
@@ -784,10 +1021,7 @@ fn side_row_job(
     for (i, &state) in states.iter().enumerate() {
         let ch = match state {
             HexByteState::Missing => ' ',
-            _ => match bytes[row_start + i] {
-                byte @ 0x20..=0x7E => byte as char,
-                _ => '.',
-            },
+            _ => ascii_char(bytes[row_start + i]),
         };
         append_byte(&mut job, &ch.to_string(), i);
     }
@@ -1391,5 +1625,101 @@ mod tests {
             .set(Some(InspectorKind::U32));
         processor.scroll_to_row(0);
         assert_eq!(processor.view_ctx().inspector_hover.get(), None);
+    }
+
+    #[test]
+    fn shift_moves_extend_and_keep_the_other_modifiers_exact() {
+        use egui::{Key, Modifiers};
+        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
+        assert_eq!(
+            extend_move_for(Key::ArrowRight, Modifiers::SHIFT),
+            Some(CursorMove::Right)
+        );
+        assert_eq!(
+            extend_move_for(Key::PageDown, Modifiers::SHIFT),
+            Some(CursorMove::PageDown)
+        );
+        assert_eq!(
+            extend_move_for(Key::End, ctrl_shift),
+            Some(CursorMove::FileEnd)
+        );
+        assert_eq!(extend_move_for(Key::ArrowRight, Modifiers::NONE), None);
+        assert_eq!(
+            extend_move_for(Key::ArrowDown, Modifiers::ALT | Modifiers::SHIFT),
+            None
+        );
+        assert_eq!(extend_move_for(Key::ArrowDown, ctrl_shift), None);
+    }
+
+    #[test]
+    fn selection_shading_covers_exactly_the_selected_bytes_columns() {
+        let mut selected = [false; HEX_ROW_BYTES];
+        for byte in [0, 1, 2, 7, 8, 15] {
+            selected[byte] = true;
+        }
+        let columns = selected_columns(&selected);
+        for column in columns.iter().flat_map(|columns| columns.clone()) {
+            let byte = hex_byte_at_column(column);
+            assert!(byte.is_some_and(|b| selected[b]), "column {column} is byte {byte:?}");
+        }
+        let shaded = |column: usize| columns.iter().any(|c| c.contains(&column));
+        for byte in (0..HEX_ROW_BYTES).filter(|&b| selected[b]) {
+            assert!(shaded(hex_column(byte)) && shaded(hex_column(byte) + 1), "hex {byte}");
+            assert!(shaded(ASCII_START + byte), "ascii {byte}");
+        }
+        assert!(!shaded(hex_column(2) + 2), "the separator after a run");
+        assert!(shaded(hex_column(7) + 2) && shaded(hex_column(7) + 3), "the middle gap");
+        assert!(!shaded(hex_column(3)));
+    }
+
+    #[test]
+    fn select_events_apply_in_order_and_move_the_cursor() {
+        let mut processor = HexDiffProcessor::default();
+        let ctx = processor.view_ctx();
+        ctx.cursor_click.set(Some(10));
+        ctx.select_events
+            .borrow_mut()
+            .extend([(14, SelectMode::Extend), (30, SelectMode::Toggle)]);
+        assert_eq!(processor.scroll_to_row(0), None);
+        assert_eq!(processor.selection.ranges(), [10..15, 30..31]);
+        assert_eq!(processor.cursor(), Some(30));
+        assert_eq!(processor.highlight, Some(30..31));
+        assert!(processor.select_events.borrow().is_empty());
+    }
+
+    #[test]
+    fn goto_and_stops_select_their_bytes_and_clear_highlight_drops_them() {
+        let mut processor = HexDiffProcessor::default();
+        processor.view_ctx().cursor_click.set(Some(3));
+        processor.goto(37);
+        processor.scroll_to_row(0);
+        assert_eq!(processor.selection.ranges(), [37..38]);
+
+        processor.diff = Some(diff(vec![20..40], None));
+        processor.scroll_to_row(1);
+        assert_eq!(processor.selection.ranges(), [20..40]);
+        assert_eq!(processor.cursor(), Some(20));
+
+        processor.clear_highlight();
+        assert!(processor.selection.ranges().is_empty());
+    }
+
+    #[test]
+    fn a_drag_keeps_its_active_row_visible_until_it_ends() {
+        let mut processor = HexDiffProcessor::default();
+        processor.view_ctx().cursor_click.set(Some(40));
+        processor.view_ctx().drag_side.set(Some(1));
+        processor
+            .view_ctx()
+            .select_events
+            .borrow_mut()
+            .push((100, SelectMode::Extend));
+        processor.scroll_to_row(0);
+        assert_eq!(processor.selection.ranges(), [40..101]);
+        assert_eq!(processor.view_ctx().drag_row, Some(hex_row_for_offset(100)));
+
+        processor.view_ctx().drag_side.set(None);
+        processor.scroll_to_row(0);
+        assert_eq!(processor.view_ctx().drag_row, None);
     }
 }

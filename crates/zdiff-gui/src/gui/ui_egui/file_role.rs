@@ -23,6 +23,8 @@ pub enum FileRole {
     HexDifferent,
     HexOnlyHere,
     HexGoto,
+    HexSelection,
+    HexRecognized,
     HexByteNull,
     HexBytePrintable,
     HexByteControl,
@@ -58,6 +60,8 @@ impl Role for FileRole {
             FileRole::HexDifferent,
             FileRole::HexOnlyHere,
             FileRole::HexGoto,
+            FileRole::HexSelection,
+            FileRole::HexRecognized,
             FileRole::HexByteNull,
             FileRole::HexBytePrintable,
             FileRole::HexByteControl,
@@ -93,6 +97,8 @@ impl Role for FileRole {
             FileRole::HexDifferent => "file_hex_different",
             FileRole::HexOnlyHere => "file_hex_only_here",
             FileRole::HexGoto => "file_hex_goto",
+            FileRole::HexSelection => "file_hex_selection",
+            FileRole::HexRecognized => "file_hex_recognized",
             FileRole::HexByteNull => "file_hex_byte_null",
             FileRole::HexBytePrintable => "file_hex_byte_printable",
             FileRole::HexByteControl => "file_hex_byte_control",
@@ -128,6 +134,8 @@ impl Role for FileRole {
             FileRole::HexDifferent => "Hex different bytes",
             FileRole::HexOnlyHere => "Hex bytes on one side only",
             FileRole::HexGoto => "Hex goto highlight",
+            FileRole::HexSelection => "Hex selected bytes",
+            FileRole::HexRecognized => "Hex recognized bytes",
             FileRole::HexByteNull => "Hex 00 bytes",
             FileRole::HexBytePrintable => "Hex printable ASCII bytes",
             FileRole::HexByteControl => "Hex ASCII control bytes",
@@ -164,6 +172,8 @@ impl Role for FileRole {
             FileRole::HexDifferent => Rgba8([255, 70, 70, 110]),
             FileRole::HexOnlyHere => Rgba8([70, 209, 70, 110]),
             FileRole::HexGoto => Rgba8([255, 210, 60, 255]),
+            FileRole::HexSelection => Rgba8([70, 130, 255, 90]),
+            FileRole::HexRecognized => Rgba8([40, 210, 160, 255]),
             FileRole::HexByteNull => Rgba8([140, 140, 140, 255]),
             FileRole::HexBytePrintable => Rgba8([125, 200, 235, 255]),
             FileRole::HexByteControl => Rgba8([160, 150, 245, 255]),
@@ -199,6 +209,8 @@ impl Role for FileRole {
             FileRole::HexDifferent => Rgba8([255, 80, 80, 80]),
             FileRole::HexOnlyHere => Rgba8([0, 190, 0, 70]),
             FileRole::HexGoto => Rgba8([190, 120, 0, 255]),
+            FileRole::HexSelection => Rgba8([40, 110, 255, 70]),
+            FileRole::HexRecognized => Rgba8([0, 150, 110, 255]),
             FileRole::HexByteNull => Rgba8([130, 130, 130, 255]),
             FileRole::HexBytePrintable => Rgba8([0, 110, 160, 255]),
             FileRole::HexByteControl => Rgba8([80, 70, 200, 255]),
@@ -228,6 +240,7 @@ impl Role for FileRole {
                 | FileRole::Occurrence
                 | FileRole::HexDifferent
                 | FileRole::HexOnlyHere
+                | FileRole::HexSelection
         )
     }
 }

@@ -29,7 +29,10 @@ use crate::{
         side_viewers::SideViewers,
     },
     viewer::{
-        ViewerKind, Viewers, hex::parse_hex_offset, hex_strings::HexMode, video_meta::VideoTab,
+        ViewerKind, Viewers,
+        hex::{HexViewCtx, parse_hex_offset},
+        hex_strings::HexMode,
+        video_meta::VideoTab,
     },
 };
 
@@ -122,6 +125,7 @@ impl ZApp {
                     .any(|file| file.get_loaded_file().is_some_and(|f| f.is_dump()));
             let strings_view = is_hex && hex_settings.mode == HexMode::Strings;
             let hex_bytes = is_hex && !strings_view;
+            let hex_recognize = hex_settings.recognize;
             let goto_hex =
                 hex_bytes || (side_shows(ViewerKind::Hex) && !side_shows(ViewerKind::Text));
             let is_image = pair_kind == Some(ViewerKind::Image);
@@ -379,7 +383,10 @@ impl ZApp {
                     reveal_line_request: &mut reveal_line_request,
                     toggle_all_held: toggle_all.is_held(),
                     toggle_all_request: &mut toggle_all_request,
-                    hex_view: hex_bytes.then(|| hex_processor.view_ctx()),
+                    hex_view: hex_bytes.then(|| HexViewCtx {
+                        recognize: hex_recognize,
+                        ..hex_processor.view_ctx()
+                    }),
                     hex_mode: is_hex.then_some(&mut *hex_settings),
                     pdb_options: pdb_dump_shown.then_some(&mut *pdb_options),
                     string_offsets,
@@ -411,7 +418,10 @@ impl ZApp {
                     kinds,
                     text: side_text.as_ref(),
                     text_scroll,
-                    hex: side_shows(ViewerKind::Hex).then(|| hex_processor.view_ctx()),
+                    hex: side_shows(ViewerKind::Hex).then(|| HexViewCtx {
+                        recognize: hex_recognize,
+                        ..hex_processor.view_ctx()
+                    }),
                     hex_scroll,
                     center_jumps: *center_jumps,
                     image: file_diff.image_view.take(),

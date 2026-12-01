@@ -1583,3 +1583,148 @@ fn right_clicking_a_line_number_opens_the_same_menu_as_its_code() {
     assert!(!from_code.is_empty(), "right-clicking the code opened no menu");
     assert_eq!(menu_texts(&line_number), from_code);
 }
+
+fn loaded_hex_app(paths: &[PathBuf; 2]) -> (egui::Context, ZApp) {
+    let mut app = ZApp::new();
+    let state = app.state.as_mut().unwrap().ctx_mut();
+    state.file_1.set_path(UniversalPath::from(paths[0].clone()));
+    state.file_2.set_path(UniversalPath::from(paths[1].clone()));
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+        let state = app.state.as_mut().unwrap().ctx_mut();
+        if state.hex_processor.view_ctx().diff.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the hex diff never finished");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(viewers(&mut app).and_then(Viewers::pair), Some(ViewerKind::Hex));
+    for _ in 0..3 {
+        run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+    }
+    (ctx, app)
+}
+
+fn copied_text(output: &egui::FullOutput) -> Option<&str> {
+    output.platform_output.commands.iter().find_map(|command| match command {
+        egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+#[test]
+fn ctrl_c_after_a_difference_jump_copies_its_left_bytes_as_hex() {
+    let dir = tempdir().unwrap();
+    let source: Vec<u8> = (0..=255).collect();
+    let mut target = source.clone();
+    target[0x41..0x44].fill(0);
+    let paths = write_pair(dir.path(), "bin", &source, &target);
+    let (ctx, mut app) = loaded_hex_app(&paths);
+
+    app.state.as_mut().unwrap().ctx_mut().diff_processor.conflict_cursor.set(1);
+    run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+    let output = run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]).1;
+
+    assert_eq!(copied_text(&output), Some("41 42 43"));
+}
+
+fn left_row_0_byte_pos(ctx: &egui::Context, app: &mut ZApp, byte: usize) -> egui::Pos2 {
+    fn row_0_texts(shape: &egui::Shape, texts: &mut Vec<egui::epaint::TextShape>) {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text().starts_with("00000000  ") => {
+                texts.push(text.clone())
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| row_0_texts(s, texts)),
+            _ => {}
+        }
+    }
+    let output = run_frame_with_modifiers(ctx, app, egui::Modifiers::NONE, Vec::new());
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        row_0_texts(&clipped.shape, &mut texts);
+    }
+    let left = texts
+        .iter()
+        .min_by(|a, b| a.pos.x.total_cmp(&b.pos.x))
+        .expect("no hex row 0 painted");
+    let column = 10 + byte * 3;
+    let x = |column| left.galley.pos_from_cursor(egui::text::CCursor::new(column)).left();
+    egui::pos2(
+        left.pos.x + (x(column) + x(column + 1)) / 2.0,
+        left.pos.y + left.galley.rect.center().y,
+    )
+}
+
+fn run_frame_with_modifiers(
+    ctx: &egui::Context,
+    app: &mut ZApp,
+    modifiers: egui::Modifiers,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let mut frame = eframe::Frame::_new_kittest();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        modifiers,
+        events,
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame))
+}
+
+fn primary_button(pos: egui::Pos2, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    }
+}
+
+fn hex_selection(app: &mut ZApp) -> Vec<std::ops::Range<usize>> {
+    let state = app.state.as_mut().unwrap().ctx_mut();
+    state.hex_processor.view_ctx().selection.ranges().to_vec()
+}
+
+fn byte_pair_app() -> (TempDir, egui::Context, ZApp) {
+    let dir = tempdir().unwrap();
+    let bytes: Vec<u8> = (0..=255).collect();
+    let paths = write_pair(dir.path(), "bin", &bytes, &bytes);
+    let (ctx, app) = loaded_hex_app(&paths);
+    (dir, ctx, app)
+}
+
+#[test]
+fn a_byte_tapped_with_press_and_release_in_one_frame_is_selected() {
+    let (_dir, ctx, mut app) = byte_pair_app();
+    let pos = left_row_0_byte_pos(&ctx, &mut app, 5);
+    let none = egui::Modifiers::NONE;
+
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::PointerMoved(pos)]);
+    let tap = vec![primary_button(pos, true, none), primary_button(pos, false, none)];
+    run_frame(&ctx, &mut app, SCREEN.x, tap);
+    run_frame(&ctx, &mut app, SCREEN.x, Vec::new());
+
+    assert_eq!(hex_selection(&mut app), [5..6]);
+}
+
+#[test]
+fn ctrl_click_toggles_a_byte_once_whether_released_in_the_same_frame_or_later() {
+    let (_dir, ctx, mut app) = byte_pair_app();
+    let pos = left_row_0_byte_pos(&ctx, &mut app, 5);
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let press = primary_button(pos, true, ctrl);
+    let release = primary_button(pos, false, ctrl);
+    let frame = |app: &mut ZApp, events| run_frame_with_modifiers(&ctx, app, ctrl, events);
+
+    frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+    frame(&mut app, vec![press.clone(), release.clone()]);
+    frame(&mut app, Vec::new());
+    assert_eq!(hex_selection(&mut app), [5..6]);
+
+    frame(&mut app, vec![press]);
+    frame(&mut app, vec![release]);
+    frame(&mut app, Vec::new());
+    assert!(hex_selection(&mut app).is_empty());
+}
