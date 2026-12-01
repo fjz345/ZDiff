@@ -281,10 +281,13 @@ impl FileDiffPane {
                         None => {}
                     }
                 });
-                pin_input.forget_on_path_change([&ctx.file_source_path, &ctx.file_target_path]);
-                toolbar_group(ui, |ui| {
-                    pins_ui(ui, pin_input, ctx.pins, ctx.pins_stale, ctx.dialog_open, ctx.pins_request, ctx.diff_ctx);
-                });
+                let strings_min_len = ctx.hex_mode.as_ref().filter(|_| strings).map(|settings| settings.min_string_len);
+                pin_input.forget_on_lines_change([&ctx.file_source_path, &ctx.file_target_path], strings_min_len);
+                if text_viewer {
+                    toolbar_group(ui, |ui| {
+                        pins_ui(ui, pin_input, ctx.pins, ctx.pins_stale, ctx.dialog_open, ctx.pins_request, ctx.diff_ctx);
+                    });
+                }
                 toolbar_end(ui, |ui| {
                     if !switch_in_header
                         && header_source_button(
@@ -867,7 +870,7 @@ impl FileDiffPane {
                                         }
                                     };
                                     let shown_pins = ctx.diff_ctx.map_or(&[][..], shown_pins);
-                                    let pending = text_diff.and_then(|_| pending_pin(pin_input));
+                                    let pending = ctx.diff_ctx.and_then(|_| pending_pin(pin_input));
                                     let symbol_colors = [
                                         role_color(&egui_ctx, SharedRole::DeleteText),
                                         role_color(&egui_ctx, SharedRole::InsertText),
@@ -1102,7 +1105,7 @@ impl FileDiffPane {
                                                             request_jump(ui, scope_bar_id, d, side_index, line, &mut *ctx.reveal_line_request);
                                                         }
                                                     }
-                                                    let menu_at = text_diff.zip(MenuLine::of(side, content, row_index));
+                                                    let menu_at = ctx.diff_ctx.zip(MenuLine::of(side, content, row_index));
                                                     if let Some(hit) = hit
                                                         && (menu_at.is_some() || expanded_block.is_some())
                                                     {

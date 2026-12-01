@@ -535,9 +535,8 @@ impl eframe::App for ZApp {
                 let dumps = loaded.each_ref().map(|f| f.as_ref().is_some_and(LoadedFile::is_dump));
                 // A mismatched pair's text side is diffed alone, so its rows are all one side's.
                 // Pins pair lines of both sides, and the cursor may hold another viewer's stop.
-                // The strings of a hex pair are other lines than the pins' files.
                 let ([text_1, text_2], pins, pdb_dumps) = match (&strings_files, state.viewers) {
-                    (Some(files), _) => (files.clone(), Vec::new(), [false; 2]),
+                    (Some(files), _) => (files.clone(), state.diff_processor.pins().to_vec(), [false; 2]),
                     (None, Some(viewers @ Viewers::Sides(_))) => {
                         state.diff_processor.conflict_cursor.set(0);
                         let dumps = viewers.files_for(ViewerKind::Text, dumps.map(Some));

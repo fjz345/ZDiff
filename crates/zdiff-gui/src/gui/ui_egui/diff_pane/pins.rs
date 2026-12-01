@@ -7,13 +7,19 @@ pub(super) struct PinInput {
     pub(super) error: Option<String>,
     pub(super) notice: Option<PinNotice>,
     pub(super) paths: [UniversalPath; 2],
+    pub(super) strings_min_len: Option<usize>,
 }
 
 impl PinInput {
-    pub(super) fn forget_on_path_change(&mut self, paths: [&UniversalPath; 2]) {
-        if self.paths.each_ref() != paths {
+    pub(super) fn forget_on_lines_change(
+        &mut self,
+        paths: [&UniversalPath; 2],
+        strings_min_len: Option<usize>,
+    ) {
+        if self.paths.each_ref() != paths || self.strings_min_len != strings_min_len {
             *self = Self {
                 paths: paths.map(Clone::clone),
+                strings_min_len,
                 ..Self::default()
             };
         }
@@ -312,6 +318,25 @@ mod tests {
         use crate::ui_egui::active_side::ActiveSide::{Left, Right};
         assert_eq!(super::line_tag(Left, 11), "left #12");
         assert_eq!(super::line_tag(Right, 6), "right #7");
+    }
+
+    #[test]
+    fn a_pending_pin_is_forgotten_when_the_strings_view_or_its_minimum_length_changes() {
+        use crate::ui_egui::active_side::ActiveSide::Left;
+        use zdiff::universal_path::UniversalPath;
+        let paths = ["a.bin", "b.bin"].map(|p| UniversalPath::from(std::path::PathBuf::from(p)));
+        let mut input = super::PinInput::default();
+        let mut pending_after = |from: Option<usize>, to: Option<usize>| {
+            input.forget_on_lines_change(paths.each_ref(), from);
+            input.left = "3".to_owned();
+            input.forget_on_lines_change(paths.each_ref(), to);
+            super::pending_pin(&input)
+        };
+        assert_eq!(pending_after(None, None), Some((Left, 2)));
+        assert_eq!(pending_after(Some(4), Some(4)), Some((Left, 2)));
+        assert_eq!(pending_after(None, Some(4)), None);
+        assert_eq!(pending_after(Some(4), None), None);
+        assert_eq!(pending_after(Some(4), Some(5)), None);
     }
 
 }
