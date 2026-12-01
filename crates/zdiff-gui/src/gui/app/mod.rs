@@ -1,3 +1,4 @@
+mod confirm;
 mod counterpart;
 mod folder_mode;
 mod input;
@@ -84,6 +85,8 @@ pub struct ZApp {
     /// A revert waiting on the p4 edit prompt.
     #[serde(skip)]
     pending_p4_edit: Option<(RevertTarget, PendingP4Edit)>,
+    #[serde(skip)]
+    file_change: Option<confirm::FileChangePrompt>,
     #[serde(skip)]
     toggle_active_side: bool,
     #[serde(skip)]
@@ -204,6 +207,7 @@ impl ZApp {
             open_phase_trace_window: false,
             phase_overlay: false,
             pending_p4_edit: None,
+            file_change: None,
             toggle_active_side: false,
             open_help_window: false,
             launch_error: None,

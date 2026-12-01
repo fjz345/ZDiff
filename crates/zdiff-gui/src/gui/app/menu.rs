@@ -48,6 +48,7 @@ pub(super) struct MenuCtx<'a> {
     pub scope_breadcrumb: &'a mut bool,
     pub scope_block_headers: &'a mut bool,
     pub revert_buttons: &'a mut bool,
+    pub confirm_file_changes: &'a mut bool,
     pub text_diff_shown: bool,
     pub folders: bool,
     pub remember_last_paths: &'a mut bool,
@@ -79,6 +80,7 @@ impl ZApp {
             scope_breadcrumb,
             scope_block_headers,
             revert_buttons,
+            confirm_file_changes,
             text_diff_shown,
             folders,
             remember_last_paths,
@@ -335,6 +337,11 @@ impl ZApp {
                             .on_hover_text(
                                 "The < and > buttons that replace a hunk on one side; off leaves \
                              the same replace in a line's right-click menu",
+                            );
+                        ui.checkbox(confirm_file_changes, "Confirm File Changes")
+                            .on_hover_text(
+                                "A hunk revert asks Yes or No before it writes the file; off \
+                             writes at once",
                             );
                         ui.checkbox(remember_last_paths, "Reopen Last Files and Folders")
                             .on_hover_text(

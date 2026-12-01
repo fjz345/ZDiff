@@ -167,7 +167,7 @@ pub(super) fn line_menu(ui: &mut egui::Ui, at: MenuLine, ctx: LineMenuCtx) {
     }
 }
 
-pub(super) fn revert_texts(target: RevertTarget) -> (&'static str, &'static str) {
+pub(crate) fn revert_texts(target: RevertTarget) -> (&'static str, &'static str) {
     match target {
         RevertTarget::Left => (
             "Revert Left Hunk",

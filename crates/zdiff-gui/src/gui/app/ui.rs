@@ -1,5 +1,6 @@
 use super::{
     ZApp,
+    confirm::{FileChange, FileChangePrompt, Prompted},
     counterpart::run_switch_header_source,
     folder_mode,
     launch::toggle_all_options,
@@ -55,6 +56,7 @@ impl ZApp {
                 scope_breadcrumb,
                 scope_block_headers,
                 revert_buttons,
+                confirm_file_changes,
                 text_mode,
                 text_likeness,
                 sides_swapped,
@@ -158,6 +160,7 @@ impl ZApp {
                     scope_breadcrumb,
                     scope_block_headers,
                     revert_buttons,
+                    confirm_file_changes,
                     text_diff_shown,
                     folders,
                     remember_last_paths,
@@ -173,7 +176,10 @@ impl ZApp {
             ui.separator();
 
             // Taken before the popups: the Esc that closes Find must not also reach the pane.
-            let dialog_open = *find_open || *goto_open || self.pending_p4_edit.is_some();
+            let dialog_open = *find_open
+                || *goto_open
+                || self.pending_p4_edit.is_some()
+                || self.file_change.is_some();
             let timed = frame_stats::scope("Goto and find popups");
             let mut goto_window_open = *goto_open;
             show_custom_popup(ctx, &mut goto_window_open, "Goto", true, |ui| {
@@ -520,6 +526,7 @@ impl ZApp {
                 }
                 None => {}
             }
+            let mut confirmed_change = None;
             if let Some(revert_request) = *behavior.ctx_file_diff.revert_request {
                 let _scope = frame_stats::scope("Hunk revert");
                 log::debug!(
@@ -537,37 +544,13 @@ impl ZApp {
                     });
                 match planned {
                     Ok(planned) => {
-                        let path = planned.path.clone();
-                        let written = revert::write_revert(
-                            planned,
-                            &std::env::temp_dir(),
-                            &P4Command::new(false).for_file(UniversalPath::Local(path.clone())),
-                        );
-                        let result = match written {
-                            Ok(RevertWrite::NeedsP4Edit(pending)) => {
-                                log::info!(
-                                    "{} is read-only and Perforce-managed, asking to p4 edit it",
-                                    path.display()
-                                );
-                                self.pending_p4_edit = Some((revert_request.target, pending));
-                                None
-                            }
-                            Ok(RevertWrite::Written(record)) => Some(Ok(record)),
-                            Err(e) => Some(Err(e)),
-                        };
-                        if let Some(result) = result {
-                            if result.is_ok() {
-                                nav_history.revert_recorded();
-                            }
-                            Self::finish_revert_write(
-                                result,
-                                &path,
-                                revert_request.target,
-                                revert_history,
-                                diff_processor,
-                                &mut app_ctx.file_1,
-                                &mut app_ctx.file_2,
-                            );
+                        let change = FileChange::Revert(revert_request.target, planned);
+                        if *confirm_file_changes {
+                            let shown =
+                                [app_ctx.file_1.get_full_path(), app_ctx.file_2.get_full_path()];
+                            self.file_change = Some(FileChangePrompt::new(change, shown));
+                        } else {
+                            confirmed_change = Some(change);
                         }
                     }
                     Err(refusal) => {
@@ -578,6 +561,51 @@ impl ZApp {
                             revert_request.target
                         );
                     }
+                }
+            }
+
+            if let Some(prompt) = self.file_change.take() {
+                let shown = [app_ctx.file_1.get_full_path(), app_ctx.file_2.get_full_path()];
+                match prompt.show(ctx, shown, confirm_file_changes) {
+                    Prompted::Open(prompt) => self.file_change = Some(prompt),
+                    Prompted::Yes(change) => confirmed_change = Some(change),
+                    Prompted::Closed => {}
+                }
+            }
+
+            if let Some(FileChange::Revert(target, planned)) = confirmed_change {
+                let _scope = frame_stats::scope("Hunk revert write");
+                let path = planned.path.clone();
+                let written = revert::write_revert(
+                    planned,
+                    &std::env::temp_dir(),
+                    &P4Command::new(false).for_file(UniversalPath::Local(path.clone())),
+                );
+                let result = match written {
+                    Ok(RevertWrite::NeedsP4Edit(pending)) => {
+                        log::info!(
+                            "{} is read-only and Perforce-managed, asking to p4 edit it",
+                            path.display()
+                        );
+                        self.pending_p4_edit = Some((target, pending));
+                        None
+                    }
+                    Ok(RevertWrite::Written(record)) => Some(Ok(record)),
+                    Err(e) => Some(Err(e)),
+                };
+                if let Some(result) = result {
+                    if result.is_ok() {
+                        nav_history.revert_recorded();
+                    }
+                    Self::finish_revert_write(
+                        result,
+                        &path,
+                        target,
+                        revert_history,
+                        diff_processor,
+                        &mut app_ctx.file_1,
+                        &mut app_ctx.file_2,
+                    );
                 }
             }
 

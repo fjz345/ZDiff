@@ -136,6 +136,8 @@ pub struct AppStateCtx {
     pub scope_block_headers: bool,
     #[serde(default = "default_revert_buttons")]
     pub revert_buttons: bool,
+    #[serde(default = "default_confirm_file_changes")]
+    pub confirm_file_changes: bool,
     #[serde(default)]
     pub text_mode: TextMode,
     #[serde(default)]
@@ -179,6 +181,10 @@ fn default_center_jumps() -> bool {
 }
 
 fn default_revert_buttons() -> bool {
+    true
+}
+
+fn default_confirm_file_changes() -> bool {
     true
 }
 
@@ -226,6 +232,7 @@ impl Default for AppStateCtx {
             scope_breadcrumb: false,
             scope_block_headers: false,
             revert_buttons: default_revert_buttons(),
+            confirm_file_changes: default_confirm_file_changes(),
             text_mode: Default::default(),
             text_likeness: Default::default(),
             sides_swapped: false,
@@ -699,6 +706,25 @@ mod tests {
             .unwrap();
         let restored: AppStateCtx = serde_json::from_value(json).unwrap();
         assert!(restored.revert_buttons);
+    }
+
+    #[test]
+    fn confirming_file_changes_defaults_on_survives_a_restart_and_an_old_save_confirms() {
+        assert!(AppStateCtx::default().confirm_file_changes);
+        let state = AppStateCtx {
+            confirm_file_changes: false,
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(&state).unwrap();
+        let restored: AppStateCtx = serde_json::from_value(json.clone()).unwrap();
+        assert!(!restored.confirm_file_changes);
+
+        json.as_object_mut()
+            .unwrap()
+            .remove("confirm_file_changes")
+            .unwrap();
+        let old: AppStateCtx = serde_json::from_value(json).unwrap();
+        assert!(old.confirm_file_changes);
     }
 
     #[test]

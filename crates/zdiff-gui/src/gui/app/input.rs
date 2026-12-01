@@ -36,8 +36,11 @@ impl ZApp {
         folders: bool,
     ) -> bool {
         let map_claims_back = tree_map::take_mouse_back_claim(ctx);
+        if let Some(prompt) = &mut self.file_change {
+            prompt.take_keys(ctx);
+        }
         // The editor takes the captured key press only later in this frame, when it is drawn.
-        let capturing = self.capturing_shortcut();
+        let blocked = self.shortcuts_blocked();
         let app_state_ctx = self
             .state
             .as_mut()
@@ -57,7 +60,7 @@ impl ZApp {
         let mut open_style = false;
         {
             ctx.input(|r| {
-                if capturing {
+                if blocked {
                     return;
                 }
                 tab_pressed = r.key_pressed(egui::Key::Tab);
