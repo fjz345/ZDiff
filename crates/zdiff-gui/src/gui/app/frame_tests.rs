@@ -1535,6 +1535,62 @@ fn ctrl_click_outlines_a_source_that_ctrl_d_diffs_against_the_selected_file_and_
 }
 
 #[test]
+fn with_three_way_picks_two_outlines_and_the_selected_file_open_a_merge_and_off_keeps_the_source() {
+    let dirs = folder_dirs();
+    for (name, text) in [("a.txt", "a\nb\n"), ("b.txt", "a\nc\n"), ("c.txt", "a\nd\n")] {
+        std::fs::write(dirs[0].path().join(name), text).unwrap();
+    }
+    let left = dirs[0].path().to_owned();
+    let three_way_app = || {
+        let (ctx, mut app) = shown_folder_app(&dirs);
+        *app.folder.three_way_picks_mut() = true;
+        (ctx, app)
+    };
+    let ctrl_click = |ctx: &egui::Context, app: &mut ZApp, names: &[&str]| {
+        for name in names {
+            let pos = painted_at(ctx, app, name);
+            ctrl_click_at(ctx, app, pos);
+        }
+    };
+
+    let (ctx, mut app) = three_way_app();
+    let folders = sides(&mut app);
+    ctrl_click(&ctx, &mut app, &["a.txt", "b.txt"]);
+    press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
+    assert!(app.merge.is_some());
+    assert_eq!(sides(&mut app), folders);
+    frames_until(&ctx, &mut app, "showed the merge of b.txt into c.txt", |_, texts| {
+        [("Base: ", "a.txt"), ("Theirs: ", "b.txt"), ("Yours: ", "c.txt")]
+            .iter()
+            .all(|(role, name)| {
+                texts
+                    .iter()
+                    .any(|text| text.starts_with(role) && text.ends_with(name))
+            })
+    });
+
+    let (ctx, mut app) = three_way_app();
+    ctrl_click(&ctx, &mut app, &["a.txt"]);
+    press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
+    assert!(app.merge.is_none());
+    let source_and_target = |source| [left.join(source), left.join("c.txt")];
+    assert_eq!(
+        sides(&mut app),
+        source_and_target("a.txt").map(UniversalPath::Local)
+    );
+
+    let (ctx, mut app) = three_way_app();
+    ctrl_click(&ctx, &mut app, &["a.txt", "b.txt"]);
+    *app.folder.three_way_picks_mut() = false;
+    press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
+    assert!(app.merge.is_none());
+    assert_eq!(
+        sides(&mut app),
+        source_and_target("b.txt").map(UniversalPath::Local)
+    );
+}
+
+#[test]
 fn the_row_menu_picks_a_source_and_diffs_it_with_the_right_clicked_rows_target() {
     let dirs = a_txt_pair_dirs();
     let [left, right] = dirs.each_ref().map(|dir| dir.path().to_owned());

@@ -2,11 +2,14 @@ use crate::folder::fs_tree::{
     ContentWidths, CursorRowsCache, DiffState, EXPANDER_WIDTH, FileSystemView, FolderTotals,
     RowLayout, RowsId, TREE_INDENT, TreeTable, VisibleRowTwoFolderDiff, aggregate_folder_state,
     apply_blueprint_results, apply_cursor_request, cursor_keys, folder_totals, left_else_right,
-    open_row_file, side_width, single_side_rows, tree_hidden, two_folder_cursor_rows,
+    open_picks, open_row_file, side_width, single_side_rows, tree_hidden, two_folder_cursor_rows,
 };
+use crate::folder::compare_picks::{Pick, PickOpen};
 use crate::folder::open_file::{FileOpener, OpenFileSettings};
 use crate::folder::revision_open;
+use crate::folder::roots::Side;
 use crate::folder::status_line::ToolMessage;
+use crate::ui_egui::merge_pane::MergeRequest;
 use crate::folder::tree_compare::pending_pairs;
 use crate::folder::tree_cursor::{CursorRequest, TreeCursor};
 use crate::folder::tree_filter::{DiffFilter, StateSet, arrange_two_folder_rows};
@@ -2243,6 +2246,56 @@ fn a_git_or_depot_row_opened_with_the_default_tool_asks_for_the_revision_paths()
     let error = unlisted.error.unwrap();
     assert!(error.contains("b.txt was not listed"), "{error}");
     assert!(!revision_open::is_fetching());
+}
+
+#[test]
+fn a_picked_base_source_and_target_ask_for_an_in_app_merge_saved_into_the_target_on_disk() {
+    let (left_dir, right_dir) = two_folder_trees();
+    let pick = |side, rel_path: &str| Pick {
+        side,
+        rel_path: rel_path.to_owned(),
+    };
+    let trio = |base| {
+        PickOpen::Merge([
+            pick(Side::Folder1, base),
+            pick(Side::Folder2, "b.txt"),
+            pick(Side::Folder1, "b.txt"),
+        ])
+    };
+    let local = |dir: &TempDir, name| UniversalPath::Local(dir.path().join(name));
+    let right = load_view(right_dir.path());
+    let merge = |left: &FileSystemView, trio| {
+        open_picks([Some(left), Some(&right)], &trio, &DiffToolConfig::default()).unwrap()
+    };
+
+    assert_eq!(
+        merge(&load_view(left_dir.path()), trio("a.txt")),
+        ToolMessage {
+            open_merge: Some(MergeRequest {
+                base: Some(local(&left_dir, "a.txt")),
+                theirs: local(&right_dir, "b.txt"),
+                yours: local(&left_dir, "b.txt"),
+                output: local(&left_dir, "b.txt"),
+            }),
+            ..ToolMessage::default()
+        }
+    );
+
+    let gone = merge(&load_view(left_dir.path()), trio("gone.txt"));
+    assert_eq!(gone.open_merge, None);
+    let error = gone.error.unwrap();
+    assert!(error.contains("gone.txt is no longer there"), "{error}");
+
+    let git = ContentSource::Git(GitContent {
+        model_root: left_dir.path().to_path_buf(),
+        repo_root: PathBuf::from("D:/repo"),
+        dir: "src".into(),
+        commit: Some("abc".into()),
+    });
+    let in_git = merge(&revision_view(left_dir.path(), git), trio("a.txt"));
+    assert_eq!(in_git.open_merge, None);
+    let error = in_git.error.unwrap();
+    assert!(error.contains("must be a file on disk"), "{error}");
 }
 
 #[test]

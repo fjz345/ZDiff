@@ -67,6 +67,7 @@ use crate::{
         active_side::{ActiveSide, ActiveSideState, outline_stroke, shown_sides},
         file_role::FileRole,
         jump::{jump_target, span_rows},
+        merge_pane::MergeRequest,
         occurrence::{OccurrenceState, RowFind, find_ranges},
         overview::{
             self, BinCache, ChangeKind, ChangeSpan, RULER_WIDTH, RulerColors, row_at, row_tops,
@@ -190,6 +191,7 @@ pub struct FileDiffPaneCtx<'a> {
     /// `RowBlock::key` of the block whose button was clicked, and what the button asks for.
     pub block_toggle_request: &'a mut Option<(usize, BlockToggle)>,
     pub open_pair_request: &'a mut Option<[UniversalPath; 2]>,
+    pub open_merge_request: &'a mut Option<MergeRequest>,
     pub header_source_refusal: Option<&'a str>,
     pub header_source_request: &'a mut bool,
     pub scope_breadcrumb: bool,

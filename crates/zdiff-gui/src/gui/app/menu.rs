@@ -374,6 +374,13 @@ impl ZApp {
                                  open, and pair again wherever both are unpaired; off clears \
                                  them when a folder changes. This choice is saved, the pairings never are",
                             );
+                            ui.checkbox(self.folder.three_way_picks_mut(), "Three-way Picks")
+                                .on_hover_text(
+                                    "Ctrl+Click up to two files: the first is the Base, the \
+                                     second the Source, and the selected row's file the Target. \
+                                     Ctrl+D then opens a three-way merge saved into the Target; \
+                                     with one file it diffs as usual. Off keeps only the Source",
+                                );
                         }
                         ui.checkbox(&mut self.show_frame_breakdown, "Frame Time Breakdown");
                     });

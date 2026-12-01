@@ -9,6 +9,7 @@ use crate::folder::{
     fs_tree::{DiffState, FolderRole, VisibleRowTwoFolderDiff},
     roots::Side,
 };
+use crate::ui_egui::merge_pane::MergeRequest;
 
 #[derive(Debug)]
 pub struct ScanSummary {
@@ -32,6 +33,7 @@ pub struct ToolMessage {
     pub warning: Option<String>,
     pub error: Option<String>,
     pub open_in_app: Option<[UniversalPath; 2]>,
+    pub open_merge: Option<MergeRequest>,
 }
 
 /// Files, plus folders on one side only; a folder on both sides only aggregates its files.

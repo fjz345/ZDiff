@@ -156,14 +156,14 @@ pub fn draw_ui_folder_tree(
                     continue;
                 };
                 let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
-                let picked_pair = match &mode {
+                let picked = match &mode {
                     TreeMode::TwoFolder(two_folder) if *action == FolderAction::OpenDiff => {
-                        two_folder.compare_picks.diff_pair_in(row_files(views, entry))
+                        two_folder.compare_picks.open_in(row_files(views, entry))
                     }
                     _ => None,
                 };
-                *tool_message = match picked_pair {
-                    Some(pair) => open_picked_diff(views, &pair, diff_tool_config),
+                *tool_message = match picked {
+                    Some(open) => open_picks(views, &open, diff_tool_config),
                     None => open_on_key(*action, views, entry, diff_tool_config, open_file),
                 };
                 continue;
@@ -574,9 +574,9 @@ pub fn draw_ui_folder_tree(
             two_folder.file_pairs.request(edit);
         }
         if let Some(edit) = pick_edit {
-            if let Some(pair) = two_folder.compare_picks.apply(edit) {
+            if let Some(open) = two_folder.compare_picks.apply(edit) {
                 let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
-                *tool_message = open_picked_diff(views, &pair, diff_tool_config);
+                *tool_message = open_picks(views, &open, diff_tool_config);
             }
             ui.ctx().request_repaint();
         }

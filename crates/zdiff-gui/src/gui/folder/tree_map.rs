@@ -19,7 +19,7 @@ use crate::folder::{
     folder_keymap::FolderAction,
     fs_tree::{
         DiffState, FileSystemView, FolderRole, RowMenuCtx, RowsId, VisibleRowTwoFolderDiff,
-        apply_cursor_request, left_else_right, open_on_double_click, open_on_key, open_picked_diff,
+        apply_cursor_request, left_else_right, open_on_double_click, open_on_key, open_picks,
         paint_pick_outline, row_context_menu, row_files,
     },
     open_file::OpenFileSettings,
@@ -878,11 +878,11 @@ impl TreeMap {
                     let Some(entry) = entry.filter(|entry| !entry.is_dir) else {
                         continue;
                     };
-                    let picked_pair = compare_picks
-                        .diff_pair_in(row_files(views, entry))
+                    let picked = compare_picks
+                        .open_in(row_files(views, entry))
                         .filter(|_| action == FolderAction::OpenDiff);
-                    match picked_pair {
-                        Some(pair) => open_picked_diff(views, &pair, diff_tool_config),
+                    match picked {
+                        Some(open) => open_picks(views, &open, diff_tool_config),
                         None => open_on_key(action, views, entry, diff_tool_config, open_file),
                     }
                 }
@@ -911,9 +911,9 @@ impl TreeMap {
             ui.ctx().request_repaint();
         }
         for edit in pick_edits {
-            if let Some(pair) = compare_picks.apply(edit) {
+            if let Some(open) = compare_picks.apply(edit) {
                 let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
-                *tool_message = open_picked_diff(views, &pair, diff_tool_config);
+                *tool_message = open_picks(views, &open, diff_tool_config);
             }
         }
         if let Some(action) = menu_choice.action {
@@ -1262,6 +1262,7 @@ fn likeness_legend(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder::compare_picks::PickOpen;
     use crate::folder::tree_likeness::FolderLikeness;
 
     fn row(rel_path: &str, is_dir: bool, state: DiffState) -> VisibleRowTwoFolderDiff {
@@ -2001,8 +2002,11 @@ mod tests {
             rel_path: rel_path.to_owned(),
         };
         assert_eq!(
-            map.picks.diff_pair(),
-            Some([pick(Side::Folder1, "b.bin"), pick(Side::Folder2, "a/y.txt")])
+            map.picks.open(),
+            Some(PickOpen::Diff([
+                pick(Side::Folder1, "b.bin"),
+                pick(Side::Folder2, "a/y.txt")
+            ]))
         );
         map.click("b.bin");
         assert!(map.picks.is_empty());
@@ -2021,6 +2025,13 @@ mod tests {
         map.picks.toggle(pick(Side::Folder2));
         map.click("x.txt");
         assert!(map.picks.is_empty(), "the right side, picked in the tree");
+
+        map.picks.set_three_way(true);
+        map.picks.toggle(pick(Side::Folder1));
+        map.picks.toggle(pick(Side::Folder2));
+        map.click("x.txt");
+        assert!(map.picks.is_empty(), "both sides, as Base and Source");
+        map.picks.set_three_way(false);
 
         map.click("x.txt");
         assert!(map.picks.is_picked(Side::Folder1, "x.txt"));
