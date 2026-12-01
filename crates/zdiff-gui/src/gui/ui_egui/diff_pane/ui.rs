@@ -171,6 +171,7 @@ impl FileDiffPane {
                         TOGGLE_BUTTON_SIZE,
                         &mut ctx.diff_options.ignore.patterns,
                         ctx.diff_options.ignore.regex_enabled,
+                        &mut ctx.diff_options.ignore.regex_whole_lines,
                         ctx.regex_ignore_presets,
                         &hint(
                             FileAction::IgnoreRegex,

@@ -38,6 +38,7 @@ pub(super) fn ignore_patterns_btn(
     button_size: Vec2,
     patterns: &mut IgnorePatterns,
     enabled: bool,
+    whole_lines: &mut bool,
     presets: &mut UserPresets,
     tooltip: &str,
 ) {
@@ -74,13 +75,19 @@ pub(super) fn ignore_patterns_btn(
                     {
                         *patterns = IgnorePatterns::default();
                     }
-                    presets_menu(
+                    let picked = presets_menu(
                         ui,
                         "ignore_regex_presets",
                         REGEX_IGNORE_PRESETS,
                         presets,
                         patterns.text(),
-                    )
+                    );
+                    ui.checkbox(whole_lines, "Whole lines").on_hover_text(
+                        "A line of nothing but matches and blanks is ignored whole, with its \
+                         indentation and line break.\nPatterns never match line breaks, so this \
+                         matters only while whitespace is not ignored.",
+                    );
+                    picked
                 })
                 .inner;
             if let Some(text) = picked {
@@ -368,6 +375,29 @@ mod tests {
         // State saved before the option existed still loads, with no patterns.
         let mut old = json;
         old.as_object_mut().unwrap().remove("ignore_regex");
+        let loaded: DiffBuilderOptions = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded, DiffBuilderOptions::default());
+    }
+
+    #[test]
+    fn regex_whole_lines_is_persisted_with_the_diff_options_and_loads_off_from_older_state() {
+        let options = DiffBuilderOptions {
+            ignore: IgnoreOptions {
+                regex_whole_lines: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&options).unwrap();
+        assert_eq!(json["ignore_regex_whole_lines"], true);
+        let loaded: DiffBuilderOptions = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(loaded, options);
+
+        let mut old = json;
+        old.as_object_mut()
+            .unwrap()
+            .remove("ignore_regex_whole_lines")
+            .unwrap();
         let loaded: DiffBuilderOptions = serde_json::from_value(old).unwrap();
         assert_eq!(loaded, DiffBuilderOptions::default());
     }
