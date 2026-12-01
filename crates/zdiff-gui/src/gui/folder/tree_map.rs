@@ -656,16 +656,16 @@ impl TreeMap {
                      shows the whole folder again.",
                     pick_key_text(ui.ctx())
                 ));
-            if likeness {
-                likeness_legend(ui);
-            } else {
-                state_legend(ui);
-            }
             if !self.view.is_fit() {
                 fit = ui
                     .small_button("Fit")
                     .on_hover_text("Show the whole folder (middle-click, Backspace)")
                     .clicked();
+            }
+            if likeness {
+                likeness_legend(ui);
+            } else {
+                state_legend(ui);
             }
         });
         if let Some(node) = zoom {
@@ -819,6 +819,8 @@ impl TreeMap {
             if !row_response.context_menu_opened() {
                 self.menu_row = None;
             }
+        } else {
+            self.menu_row = None;
         }
         let back = (!keyboard_taken && ui.input(|i| i.key_pressed(egui::Key::Backspace)))
             || (response.hovered()
