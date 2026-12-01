@@ -652,10 +652,12 @@ impl TreeMap {
                      a folder click zooms in, \
                      Backspace or mouse back zooms out. Right-click for the tree's row menu. \
                      {} on another file makes the selected file the diff's Source and that one \
-                     its Target; double-click either to diff them.\n\
+                     its Target; double-click either to diff them. {}+Click a third file to \
+                     make it the Base and merge them instead.\n\
                      Scroll zooms about the pointer and drag pans; middle-click or Fit \
                      shows the whole folder again.",
-                    pick_key_text(ui.ctx())
+                    pick_key_text(ui.ctx()),
+                    ui.ctx().format_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::ALT)
                 ));
             if !self.view.is_fit() {
                 fit = ui
@@ -787,6 +789,9 @@ impl TreeMap {
                         {
                             select = Some(cell.node);
                         }
+                    }
+                    (PickClick::CtrlAlt, _) => {
+                        click_row(compare_picks, click, views, file_entry);
                     }
                     (PickClick::Plain, CellKind::File) => {
                         if click_row(compare_picks, click, views, file_entry) {
@@ -2035,16 +2040,33 @@ mod tests {
         map.click("x.txt");
         assert!(map.picks.is_empty(), "the right side, picked in the tree");
 
-        map.picks.set_three_way(true);
         map.picks.click(PickClick::Plain, 0, x);
-        map.picks.click(PickClick::Ctrl, 1, x);
+        map.picks.click(PickClick::CtrlAlt, 1, x);
         map.picks.click(PickClick::Ctrl, 0, y);
         map.click("x.txt");
-        assert!(map.picks.is_empty(), "both sides, as Base and Source");
-        map.picks.set_three_way(false);
+        assert!(map.picks.is_empty(), "both sides, as Source and Base");
 
         map.click("x.txt");
         map.click("y.txt");
+        assert_eq!(map.picks.open(), Some(PickOpen::Diff([left("x.txt"), left("y.txt")])));
+    }
+
+    #[test]
+    fn a_ctrl_alt_click_on_a_box_picks_the_base_without_selecting_it_and_again_unpicks_it() {
+        let mut map = MapHarness::new(&[("x.txt", 3000), ("y.txt", 1000), ("z.txt", 2000)]);
+        map.frame(Vec::new());
+        map.click("x.txt");
+        map.modifiers = egui::Modifiers::COMMAND;
+        map.click("y.txt");
+
+        map.modifiers = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
+        map.click("z.txt");
+        assert_eq!(map.cursor, TreeCursor::at("y.txt"));
+        assert_eq!(
+            map.picks.open(),
+            Some(PickOpen::Merge([left("z.txt"), left("x.txt"), left("y.txt")]))
+        );
+        map.click("z.txt");
         assert_eq!(map.picks.open(), Some(PickOpen::Diff([left("x.txt"), left("y.txt")])));
     }
 

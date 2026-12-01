@@ -1653,17 +1653,25 @@ fn in_the_map_ctrl_d_ctrl_enter_ctrl_click_and_a_double_click_open_as_in_the_tre
 }
 
 fn ctrl_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2) {
+    modified_click_at(ctx, app, pos, CTRL);
+}
+
+fn ctrl_alt_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2) {
+    modified_click_at(ctx, app, pos, CTRL | egui::Modifiers::ALT);
+}
+
+fn modified_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2, modifiers: egui::Modifiers) {
     frame_texts(ctx, app, vec![egui::Event::PointerMoved(pos)]);
     let mut frame = eframe::Frame::_new_kittest();
     for pressed in [true, false] {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
-            modifiers: CTRL,
+            modifiers,
             events: vec![egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
                 pressed,
-                modifiers: CTRL,
+                modifiers,
             }],
             ..Default::default()
         };
@@ -1748,52 +1756,85 @@ fn ctrl_d_diffs_the_source_against_the_ctrl_clicked_target_until_esc_clears_the_
 }
 
 #[test]
-fn with_three_way_picks_two_outlines_and_the_selected_file_open_a_merge_and_off_keeps_the_source() {
+fn with_a_ctrl_alt_clicked_base_a_double_click_on_the_target_ctrl_d_and_open_merge_merge_the_source_into_it() {
     let dirs = folder_dirs();
     for (name, text) in [("a.txt", "a\nb\n"), ("b.txt", "a\nc\n"), ("c.txt", "a\nd\n")] {
         std::fs::write(dirs[0].path().join(name), text).unwrap();
     }
-    let left = dirs[0].path().to_owned();
-    let three_way_app = || {
+    let opens: [(&str, fn(&egui::Context, &mut ZApp)); 3] = [
+        ("double-click", |ctx, app| {
+            past_the_double_click_delay(ctx, app);
+            let pos = painted_at(ctx, app, "c.txt");
+            click_at(ctx, app, pos, egui::PointerButton::Primary, 2);
+        }),
+        ("Ctrl+D", |ctx, app| {
+            press_on_cursor_row(ctx, app, "c.txt", egui::Key::D);
+        }),
+        ("Open Merge", |ctx, app| {
+            let pos = painted_at(ctx, app, "c.txt");
+            click_at(ctx, app, pos, egui::PointerButton::Secondary, 1);
+            let texts = frame_texts(ctx, app, Vec::new());
+            assert!(!texts.iter().any(|text| text == "Open Diff"), "{texts:?}");
+            click_text(ctx, app, "Open Merge");
+        }),
+    ];
+    for (name, open) in opens {
         let (ctx, mut app) = shown_folder_app(&dirs);
-        *app.folder.three_way_picks_mut() = true;
-        (ctx, app)
+        let folders = sides(&mut app);
+        click_then_ctrl_clicks(&ctx, &mut app, &["b.txt", "c.txt"]);
+        let base = painted_at(&ctx, &mut app, "a.txt");
+        ctrl_alt_click_at(&ctx, &mut app, base);
+        assert_eq!(*app.folder.cursor_mut(), TreeCursor::at("c.txt"), "{name}");
+
+        open(&ctx, &mut app);
+        assert!(app.merge.is_some(), "{name}");
+        assert_eq!(sides(&mut app), folders, "{name}");
+        frames_until(&ctx, &mut app, "showed the merge of b.txt into c.txt", |_, texts| {
+            [("Base: ", "a.txt"), ("Theirs: ", "b.txt"), ("Yours: ", "c.txt")]
+                .iter()
+                .all(|(role, name)| {
+                    texts
+                        .iter()
+                        .any(|text| text.starts_with(role) && text.ends_with(name))
+                })
+        });
+    }
+}
+
+#[test]
+fn a_base_without_a_source_leaves_ctrl_d_to_the_selected_row_and_ctrl_alt_click_on_the_base_unpicks_it() {
+    let dirs = a_txt_pair_dirs();
+    for (name, text) in [("b.txt", "a\nd\n"), ("c.txt", "a\ne\n")] {
+        std::fs::write(dirs[0].path().join(name), text).unwrap();
+    }
+    let left = dirs[0].path().to_owned();
+    let base_shown = |ctx: &egui::Context, app: &mut ZApp| {
+        frame_texts(ctx, app, Vec::new()).iter().any(|text| text == "Base")
     };
 
-    let (ctx, mut app) = three_way_app();
-    let folders = sides(&mut app);
-    click_then_ctrl_clicks(&ctx, &mut app, &["a.txt", "b.txt", "c.txt"]);
-    press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
-    assert!(app.merge.is_some());
-    assert_eq!(sides(&mut app), folders);
-    frames_until(&ctx, &mut app, "showed the merge of b.txt into c.txt", |_, texts| {
-        [("Base: ", "a.txt"), ("Theirs: ", "b.txt"), ("Yours: ", "c.txt")]
-            .iter()
-            .all(|(role, name)| {
-                texts
-                    .iter()
-                    .any(|text| text.starts_with(role) && text.ends_with(name))
-            })
-    });
-
-    let (ctx, mut app) = three_way_app();
-    click_then_ctrl_clicks(&ctx, &mut app, &["a.txt", "c.txt"]);
-    press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let a = painted_at(&ctx, &mut app, "a.txt");
+    click_at(&ctx, &mut app, a, egui::PointerButton::Primary, 1);
+    let base = painted_at(&ctx, &mut app, "b.txt");
+    ctrl_alt_click_at(&ctx, &mut app, base);
+    assert!(base_shown(&ctx, &mut app));
+    press_on_cursor_row(&ctx, &mut app, "a.txt", egui::Key::D);
     assert!(app.merge.is_none());
-    let source_and_target = |source| [left.join(source), left.join("c.txt")];
-    assert_eq!(
-        sides(&mut app),
-        source_and_target("a.txt").map(UniversalPath::Local)
-    );
+    assert_eq!(sides(&mut app), sides_at(&dirs, "a.txt"));
 
-    let (ctx, mut app) = three_way_app();
-    click_then_ctrl_clicks(&ctx, &mut app, &["a.txt", "b.txt", "c.txt"]);
-    *app.folder.three_way_picks_mut() = false;
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    click_then_ctrl_clicks(&ctx, &mut app, &["b.txt", "c.txt"]);
+    let base = painted_at(&ctx, &mut app, "a.txt");
+    ctrl_alt_click_at(&ctx, &mut app, base);
+    assert!(base_shown(&ctx, &mut app));
+    past_the_double_click_delay(&ctx, &mut app);
+    ctrl_alt_click_at(&ctx, &mut app, base);
+    assert!(!base_shown(&ctx, &mut app));
     press_on_cursor_row(&ctx, &mut app, "c.txt", egui::Key::D);
     assert!(app.merge.is_none());
     assert_eq!(
         sides(&mut app),
-        source_and_target("b.txt").map(UniversalPath::Local)
+        [left.join("b.txt"), left.join("c.txt")].map(UniversalPath::Local)
     );
 }
 

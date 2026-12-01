@@ -751,6 +751,19 @@ mod tests {
     }
 
     #[test]
+    fn a_save_with_the_removed_three_way_picks_option_loads_its_other_settings() {
+        let mut app = ZApp::new();
+        *app.folder.keep_file_pairs_mut() = true;
+        let mut json = serde_json::to_value(&app).unwrap();
+        let folder_state = json["folder"]["state"].as_object_mut().unwrap();
+        assert_eq!(folder_state.insert("three_way_picks".into(), true.into()), None);
+
+        let mut restored: ZApp = serde_json::from_value(json).unwrap();
+
+        assert!(*restored.folder.keep_file_pairs_mut());
+    }
+
+    #[test]
     fn diff_phases_survive_a_restart() {
         let mut ctx = AppStateCtx::default();
         ctx.diff_options.phases = DiffPhases {

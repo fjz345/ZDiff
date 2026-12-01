@@ -29,12 +29,14 @@ impl PickRole {
 pub enum PickClick {
     Plain,
     Ctrl,
+    CtrlAlt,
 }
 
-// Ctrl+Alt and Ctrl+Shift clicks are neither: Ctrl+Alt is kept for picking a Base.
 pub fn pick_click(modifiers: egui::Modifiers) -> Option<PickClick> {
     if modifiers.command_only() {
         Some(PickClick::Ctrl)
+    } else if modifiers.matches_exact(egui::Modifiers::COMMAND | egui::Modifiers::ALT) {
+        Some(PickClick::CtrlAlt)
     } else if modifiers.command {
         None
     } else {
@@ -44,9 +46,9 @@ pub fn pick_click(modifiers: egui::Modifiers) -> Option<PickClick> {
 
 #[derive(Debug, Clone, Default)]
 pub struct ComparePicks {
-    outlines: Vec<Pick>,
+    source: Option<Pick>,
+    base: Option<Pick>,
     selected: Option<Pick>,
-    three_way: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,50 +83,48 @@ fn is_in(pick: &Pick, row_files: [Option<&str>; 2]) -> bool {
 
 impl ComparePicks {
     pub fn is_empty(&self) -> bool {
-        self.outlines.is_empty()
+        self.source.is_none() && self.base.is_none()
     }
 
-    pub fn set_three_way(&mut self, three_way: bool) {
-        self.three_way = three_way;
-        if !three_way && self.outlines.len() > 1 {
-            self.outlines.drain(..self.outlines.len() - 1);
-        }
+    fn outlines(&self) -> impl Iterator<Item = &Pick> {
+        self.source.iter().chain(&self.base)
     }
 
-    fn push_outline(&mut self, pick: Pick) {
-        let max_outlines = if self.three_way { 2 } else { 1 };
-        if self.outlines.len() == max_outlines {
-            self.outlines.remove(0);
+    fn drop_outlines(&mut self, mut drop: impl FnMut(&Pick) -> bool) -> bool {
+        let mut dropped = false;
+        for outline in [&mut self.source, &mut self.base] {
+            if outline.as_ref().is_some_and(&mut drop) {
+                *outline = None;
+                dropped = true;
+            }
         }
-        self.outlines.push(pick);
+        dropped
     }
 
     pub fn clear(&mut self) {
-        self.outlines.clear();
+        self.source = None;
+        self.base = None;
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&Pick) -> bool) {
-        self.outlines.retain(&mut keep);
+        self.drop_outlines(|pick| !keep(pick));
         self.selected = self.selected.take().filter(|pick| keep(pick));
     }
 
     fn source(&self) -> Option<&Pick> {
-        self.outlines.last()
+        self.source.as_ref()
     }
 
     fn base(&self) -> Option<&Pick> {
-        match &self.outlines[..] {
-            [base, _] => Some(base),
-            _ => None,
-        }
+        self.base.as_ref()
     }
 
     fn target(&self) -> Option<&Pick> {
-        self.selected.as_ref().filter(|_| !self.is_empty())
+        self.selected.as_ref().filter(|_| self.source.is_some())
     }
 
     fn selected_in(&self, row_files: [Option<&str>; 2]) -> Option<Pick> {
-        let unpicked = |pick: &Pick| !self.outlines.contains(pick);
+        let unpicked = |pick: &Pick| self.outlines().all(|outline| outline != pick);
         if let Some(selected) = self.selected.as_ref()
             && is_in(selected, row_files)
             && unpicked(selected)
@@ -153,7 +153,7 @@ impl ComparePicks {
                 if self.row_is_picked(row_files) {
                     return false;
                 }
-                self.outlines.clear();
+                self.clear();
                 self.selected = clicked;
                 true
             }
@@ -165,25 +165,35 @@ impl ComparePicks {
                     Some((PickRole::Target, _)) => false,
                     Some((_, outline_side)) => {
                         let outline = file_on(row_files, outline_side);
-                        self.outlines.retain(|pick| Some(pick) != outline.as_ref());
+                        self.drop_outlines(|pick| Some(pick) == outline.as_ref());
                         false
                     }
                     None if self.selected.as_ref() == Some(&clicked) => false,
                     None => {
                         if let Some(previous) = self.selected.replace(clicked) {
-                            self.push_outline(previous);
+                            self.source = Some(previous);
                         }
                         true
                     }
                 }
             }
+            PickClick::CtrlAlt => {
+                let Some(clicked) = clicked else {
+                    return false;
+                };
+                match self.shown_role(side_index(clicked.side), row_files) {
+                    Some((PickRole::Base, _)) => self.base = None,
+                    Some(_) => {}
+                    None if self.selected.as_ref() == Some(&clicked) => {}
+                    None => self.base = Some(clicked),
+                }
+                false
+            }
         }
     }
 
     pub fn unpick_row(&mut self, row_files: [Option<&str>; 2]) -> bool {
-        let before = self.outlines.len();
-        self.outlines.retain(|pick| !is_in(pick, row_files));
-        self.outlines.len() != before
+        self.drop_outlines(|pick| is_in(pick, row_files))
     }
 
     fn role_of(&self, side: usize, rel_path: &str) -> Option<PickRole> {
@@ -226,11 +236,11 @@ impl ComparePicks {
     }
 
     fn open_with(&self, target: Pick) -> Option<PickOpen> {
-        match &self.outlines[..] {
-            [source] => Some(PickOpen::Diff([source.clone(), target])),
-            [base, source] => Some(PickOpen::Merge([base.clone(), source.clone(), target])),
-            _ => None,
-        }
+        let source = self.source.clone()?;
+        Some(match self.base.clone() {
+            Some(base) => PickOpen::Merge([base, source, target]),
+            None => PickOpen::Diff([source, target]),
+        })
     }
 
     pub fn open(&self) -> Option<PickOpen> {
@@ -254,7 +264,7 @@ impl ComparePicks {
     pub fn apply(&mut self, edit: PickEdit) -> Option<PickOpen> {
         match edit {
             PickEdit::Unpick(pick) => {
-                self.outlines.retain(|outline| *outline != pick);
+                self.drop_outlines(|outline| *outline == pick);
                 None
             }
             PickEdit::Clear => {
@@ -266,21 +276,23 @@ impl ComparePicks {
     }
 
     pub fn status_text(&self, diff_key: Option<&str>, pick_key: &str) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
         let name = |pick: &Pick| file_name(&pick.rel_path).to_owned();
-        let source = name(self.source()?);
-        let base = self
-            .base()
-            .map_or_else(String::new, |base| format!("Base: {}, ", name(base)));
+        let base = self.base().map(|base| format!("Base: {}", name(base)));
+        let source = self.source().map(|source| format!("Source: {}", name(source)));
+        let picked = base.into_iter().chain(source).collect::<Vec<_>>().join(", ");
         let verb = if self.base().is_some() { "merges" } else { "diffs" };
         Some(match self.target() {
             Some(target) => {
                 let keys = diff_key.map_or_else(String::new, |key| format!(" or {key}"));
                 format!(
-                    "{base}Source: {source} \u{2192} Target: {}    double-click{keys} {verb} them, Esc clears",
+                    "{picked} \u{2192} Target: {}    double-click{keys} {verb} them, Esc clears",
                     name(target)
                 )
             }
-            None => format!("{base}Source: {source}    {pick_key} the Target file, Esc clears"),
+            None => format!("{picked}    {pick_key} the Target file, Esc clears"),
         })
     }
 
@@ -310,7 +322,7 @@ pub fn pick_menu(picks: &ComparePicks, side: usize, row_files: [Option<&str>; 2]
         PickOpen::Merge(_) => "Open Merge",
     });
     let target_row = picks.target().is_some_and(|target| is_in(target, row_files));
-    let outline_in_row = picks.outlines.iter().any(|pick| is_in(pick, row_files));
+    let outline_in_row = picks.outlines().any(|pick| is_in(pick, row_files));
     PickMenu {
         open,
         diff_left_with_right: target_row && !outline_in_row && row_files.iter().all(Option::is_some),
@@ -415,25 +427,26 @@ mod tests {
         picks
     }
 
-    fn three_way_chain(rel_paths: &[&str]) -> ComparePicks {
-        let mut picks = ComparePicks::default();
-        picks.set_three_way(true);
-        let (first, rest) = rel_paths.split_first().expect("a first click");
-        assert!(picks.click(PickClick::Plain, L, left_only(first)));
-        for rel_path in rest {
-            assert!(picks.click(PickClick::Ctrl, L, left_only(rel_path)), "{rel_path}");
-        }
+    fn with_base(mut picks: ComparePicks, row_files: [Option<&str>; 2]) -> ComparePicks {
+        assert!(!picks.click(PickClick::CtrlAlt, L, row_files), "{row_files:?}");
         picks
     }
 
     #[test]
-    fn only_a_ctrl_only_click_picks_and_ctrl_alt_or_ctrl_shift_clicks_do_nothing() {
+    fn ctrl_picks_ctrl_alt_picks_the_base_and_other_ctrl_clicks_do_nothing() {
         use egui::Modifiers;
         assert_eq!(pick_click(Modifiers::NONE), Some(PickClick::Plain));
         assert_eq!(pick_click(Modifiers::SHIFT), Some(PickClick::Plain));
         assert_eq!(pick_click(Modifiers::COMMAND), Some(PickClick::Ctrl));
-        assert_eq!(pick_click(Modifiers::COMMAND | Modifiers::ALT), None);
+        assert_eq!(
+            pick_click(Modifiers::COMMAND | Modifiers::ALT),
+            Some(PickClick::CtrlAlt)
+        );
         assert_eq!(pick_click(Modifiers::COMMAND | Modifiers::SHIFT), None);
+        assert_eq!(
+            pick_click(Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT),
+            None
+        );
     }
 
     #[test]
@@ -554,26 +567,91 @@ mod tests {
     }
 
     #[test]
-    fn with_three_way_picks_a_third_file_makes_base_source_and_target_and_off_keeps_the_source() {
-        let mut picks = three_way_chain(&["a", "b"]);
-        assert_eq!(picks.open(), Some(PickOpen::Diff([left("a"), left("b")])));
-        assert!(picks.click(PickClick::Ctrl, L, left_only("c")));
-        assert_eq!(picks.cell_role(L, left_only("a")), Some(PickRole::Base));
-        assert_eq!(picks.cell_role(L, left_only("b")), Some(PickRole::Source));
-        assert_eq!(picks.cell_role(L, left_only("c")), Some(PickRole::Target));
-        assert_eq!(
-            picks.apply(PickEdit::Open),
-            Some(PickOpen::Merge([left("a"), left("b"), left("c")]))
-        );
+    fn a_ctrl_alt_click_picks_the_base_of_a_merge_and_on_the_base_again_unpicks_it() {
+        let mut picks = with_base(chain(&[(L, left_only("a")), (L, left_only("b"))]), left_only("x"));
+        assert_eq!(picks.cell_role(L, left_only("x")), Some(PickRole::Base));
+        assert!(picks.is_outlined(L, left_only("x")));
+        assert_eq!(picks.cell_role(L, left_only("a")), Some(PickRole::Source));
+        assert_eq!(picks.cell_role(L, left_only("b")), Some(PickRole::Target));
+        let merge = Some(PickOpen::Merge([left("x"), left("a"), left("b")]));
+        assert_eq!(picks.apply(PickEdit::Open), merge);
+        assert_eq!(picks.open_in(left_only("b")), merge);
+        for row in ["x", "a", "b"] {
+            assert_eq!(picks.open_row(left_only(row)), merge, "{row}");
+        }
 
-        assert!(picks.click(PickClick::Ctrl, L, left_only("d")));
+        assert!(picks.click(PickClick::Ctrl, L, left_only("c")));
         assert_eq!(
             picks.open(),
-            Some(PickOpen::Merge([left("b"), left("c"), left("d")]))
+            Some(PickOpen::Merge([left("x"), left("b"), left("c")]))
+        );
+        assert!(!picks.click(PickClick::CtrlAlt, L, left_only("y")));
+        assert_eq!(
+            picks.open(),
+            Some(PickOpen::Merge([left("y"), left("b"), left("c")]))
         );
 
-        picks.set_three_way(false);
-        assert_eq!(picks.open(), Some(PickOpen::Diff([left("c"), left("d")])));
+        assert!(!picks.click(PickClick::CtrlAlt, L, left_only("y")));
+        assert_eq!(picks.cell_role(L, left_only("y")), None);
+        assert_eq!(picks.open(), Some(PickOpen::Diff([left("b"), left("c")])));
+    }
+
+    #[test]
+    fn a_ctrl_alt_click_on_the_source_the_target_the_selection_or_a_folder_does_nothing() {
+        let mut picks = chain(&[(L, both("a")), (L, left_only("b"))]);
+        for (side, row) in [(L, both("a")), (R, both("a")), (L, left_only("b")), (L, [None, None])] {
+            assert!(!picks.click(PickClick::CtrlAlt, side, row), "{side} {row:?}");
+            assert_eq!(
+                picks.open(),
+                Some(PickOpen::Diff([left("a"), left("b")])),
+                "{side} {row:?}"
+            );
+        }
+
+        let mut selected = ComparePicks::default();
+        selected.click(PickClick::Plain, L, left_only("a"));
+        assert!(!selected.click(PickClick::CtrlAlt, L, left_only("a")));
+        assert!(selected.is_empty());
+        assert!(selected.click(PickClick::Ctrl, L, left_only("b")));
+        assert_eq!(selected.open(), Some(PickOpen::Diff([left("a"), left("b")])));
+    }
+
+    #[test]
+    fn a_base_without_a_source_is_shown_but_opens_nothing_and_its_row_keeps_it_on_a_click() {
+        let mut picks = ComparePicks::default();
+        picks.click(PickClick::Plain, L, left_only("a"));
+        let mut picks = with_base(picks, left_only("x"));
+        assert!(!picks.is_empty());
+        assert_eq!(picks.cell_role(L, left_only("x")), Some(PickRole::Base));
+        assert_eq!(picks.cell_role(L, left_only("a")), None, "no Target without a Source");
+        assert_eq!(picks.open(), None);
+        for row in [left_only("x"), left_only("a")] {
+            assert_eq!(picks.open_row(row), None, "{row:?}");
+            assert_eq!(picks.open_in(row), None, "{row:?}");
+        }
+
+        assert!(!picks.click(PickClick::Plain, L, left_only("x")));
+        assert!(picks.click(PickClick::Ctrl, L, left_only("b")));
+        assert_eq!(
+            picks.open(),
+            Some(PickOpen::Merge([left("x"), left("a"), left("b")]))
+        );
+    }
+
+    #[test]
+    fn a_plain_click_elsewhere_esc_and_a_rescan_drop_the_base_too() {
+        let picked = || with_base(chain(&[(L, left_only("a")), (L, left_only("b"))]), left_only("x"));
+        let mut picks = picked();
+        assert!(picks.click(PickClick::Plain, L, left_only("c")));
+        assert!(picks.is_empty());
+
+        let mut picks = picked();
+        picks.apply(PickEdit::Clear);
+        assert!(picks.is_empty());
+
+        let mut picks = picked();
+        picks.retain(|pick| pick.rel_path != "x");
+        assert_eq!(picks.open(), Some(PickOpen::Diff([left("a"), left("b")])));
     }
 
     #[test]
@@ -597,10 +675,13 @@ mod tests {
     #[test]
     fn unpicking_a_row_drops_every_outline_in_it() {
         let mut picks = ComparePicks::default();
-        picks.set_three_way(true);
         picks.click(PickClick::Plain, L, both("x"));
-        picks.click(PickClick::Ctrl, R, both("x"));
+        picks.click(PickClick::CtrlAlt, R, both("x"));
         picks.click(PickClick::Ctrl, L, left_only("y"));
+        assert_eq!(
+            picks.open(),
+            Some(PickOpen::Merge([right("x"), left("x"), left("y")]))
+        );
         assert!(picks.unpick_row(both("x")));
         assert!(picks.is_empty());
         assert!(!picks.unpick_row(both("x")));
@@ -655,9 +736,10 @@ mod tests {
         assert_eq!(menu.unpick, None);
         assert_eq!(pick_menu(&same_row, L, both("a")).unpick, Some(left("a")));
 
-        let merge = three_way_chain(&["a", "b", "c"]);
+        let merge = with_base(chain(&[(L, left_only("b")), (L, left_only("c"))]), left_only("a"));
         let menu = pick_menu(&merge, L, left_only("a"));
         assert_eq!(menu.open, Some("Open Merge"));
         assert_eq!(menu.unpick, Some(left("a")));
+        assert_eq!(pick_menu(&merge, L, left_only("c")).open, Some("Open Merge"));
     }
 }

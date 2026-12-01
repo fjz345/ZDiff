@@ -127,8 +127,6 @@ pub struct FolderState {
     compare_picks: ComparePicks,
     #[serde(default)]
     keep_file_pairs: bool,
-    #[serde(default)]
-    three_way_picks: bool,
     #[serde(skip)]
     built_rows_cache: LruCache<BuiltRowsKey, Vec<VisibleRowTwoFolderDiff>>,
     #[serde(skip)]
@@ -1000,8 +998,6 @@ impl FolderView {
     ) -> FolderOutcome {
         let frame_start = Instant::now();
         let Self { state, panes } = self;
-        // The picks are not saved, so this also restores the mode after a restart.
-        state.compare_picks.set_three_way(state.three_way_picks);
         panes.ui(ui, state, swapped, h_scroll_linked, split);
         let open_pair = state.take_open_pair();
         let open_merge = state.take_open_merge();
@@ -1094,10 +1090,6 @@ impl FolderView {
 
     pub fn keep_file_pairs_mut(&mut self) -> &mut bool {
         &mut self.state.keep_file_pairs
-    }
-
-    pub fn three_way_picks_mut(&mut self) -> &mut bool {
-        &mut self.state.three_way_picks
     }
 
     pub fn side_error(&self, side: Side) -> Option<&str> {
@@ -1807,33 +1799,6 @@ mod tests {
 
         assert!(!restored.keep_file_pairs);
         assert!(!FolderState::default().keep_file_pairs);
-    }
-
-    #[test]
-    fn the_three_way_picks_option_survives_a_restart() {
-        let state = FolderState {
-            three_way_picks: true,
-            ..FolderState::default()
-        };
-
-        let json = serde_json::to_string(&state).unwrap();
-        let restored: FolderState = serde_json::from_str(&json).unwrap();
-
-        assert!(restored.three_way_picks);
-    }
-
-    #[test]
-    fn a_state_saved_before_the_three_way_picks_option_allows_one_outline() {
-        let mut json: serde_json::Value = serde_json::to_value(FolderState::default()).unwrap();
-        json.as_object_mut()
-            .unwrap()
-            .remove("three_way_picks")
-            .unwrap();
-
-        let restored: FolderState = serde_json::from_value(json).unwrap();
-
-        assert!(!restored.three_way_picks);
-        assert!(!FolderState::default().three_way_picks);
     }
 
     #[test]
