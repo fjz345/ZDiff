@@ -148,10 +148,9 @@ impl FileDiffPane {
                     ) {
                         *ctx.toggle_all_request = true;
                     }
-                    toggle_button(
+                    space_toggle_button(
                         ui,
                         &mut ctx.diff_options.ignore.whitespace,
-                        egui::RichText::new("WS").strong(),
                         &hint(FileAction::IgnoreWhitespace, "Ignore Whitespace"),
                     );
                     toggle_button(
@@ -192,7 +191,7 @@ impl FileDiffPane {
                     toggle_button(
                         ui,
                         &mut ctx.diff_options.highlight_rows,
-                        egui::RichText::new("HL").strong(),
+                        egui::RichText::new("▤").monospace().size(18.0),
                         &hint(FileAction::HighlightRows, "Highlight Rows"),
                     );
                     options_menu_button(ui, "Diff marks", |ui| {
