@@ -1449,14 +1449,14 @@ fn ctrl_click_picks_two_files_that_ctrl_d_diffs_from_one_folder_or_across_and_es
         ctrl_click_at(&ctx, &mut app, pos);
     }
     assert_eq!(*app.folder.cursor_mut(), cursor);
-    ctrl_d(&ctx, &mut app);
-    assert_eq!(
-        sides(&mut app),
-        [left.join("a.txt"), left.join("b.txt")].map(UniversalPath::Local)
-    );
-    frames_until_the_text_diff_shows(&ctx, &mut app);
-    mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
-    assert_eq!(viewers(&mut app), Some(Viewers::Folders));
+    let picked = [left.join("a.txt"), left.join("b.txt")].map(UniversalPath::Local);
+    for _ in 0..2 {
+        ctrl_d(&ctx, &mut app);
+        assert_eq!(sides(&mut app), picked);
+        frames_until_the_text_diff_shows(&ctx, &mut app);
+        mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
+        assert_eq!(viewers(&mut app), Some(Viewers::Folders));
+    }
     frame_texts(
         &ctx,
         &mut app,
