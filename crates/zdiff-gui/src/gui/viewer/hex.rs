@@ -14,6 +14,7 @@ use zdiff::hex::{HexDiff, HexSide, hex_diff};
 use super::{
     Likeness,
     hex_inspector::{Endian, InspectorKind, decode, inspector_ui},
+    hex_recognize::{describe, recognized_in},
     hex_select::{ByteSelection, CopyFormat, SelectMode, ascii_char, selection_text, side_hex_text},
 };
 use crate::{
@@ -526,6 +527,7 @@ impl HexDiffProcessor {
             copy_side: &self.copy_side,
             endian: &self.endian,
             inspector_hover: &self.inspector_hover,
+            recognize: false,
         }
     }
 }
@@ -547,6 +549,7 @@ pub struct HexViewCtx<'a> {
     pub copy_side: &'a Cell<usize>,
     pub endian: &'a Cell<Endian>,
     pub inspector_hover: &'a Cell<Option<InspectorKind>>,
+    pub recognize: bool,
 }
 
 impl HexViewCtx<'_> {
@@ -744,6 +747,7 @@ fn side_row_label(
         full: color(FileRole::HexByteFull),
     };
     let selection_color = color(FileRole::HexSelection);
+    let recognized_color = color(FileRole::HexRecognized);
     let job = side_row_job(
         bytes,
         states,
@@ -777,6 +781,22 @@ fn side_row_label(
             let x = |column: usize| rect.min.x + column as f32 * char_width;
             let shade = egui::Rect::from_x_y_ranges(x(columns.start)..=x(columns.end), rect.y_range());
             ui.painter().rect_filled(shade, 0.0, selection_color);
+        }
+    }
+
+    let recognized = match ctx.recognize {
+        true => recognized_in(bytes, row_start..row_start + HEX_ROW_BYTES),
+        false => Vec::new(),
+    };
+    for sequence in &recognized {
+        let marked = std::array::from_fn(|i| sequence.bytes.contains(&(row_start + i)));
+        for columns in selected_columns(&marked) {
+            let x = |column: usize| rect.min.x + column as f32 * char_width;
+            let bar = egui::Rect::from_x_y_ranges(
+                x(columns.start) + 1.0..=x(columns.end) - 1.0,
+                rect.min.y..=rect.min.y + 2.0,
+            );
+            ui.painter().rect_filled(bar, 0.0, recognized_color);
         }
     }
 
@@ -830,6 +850,13 @@ fn side_row_label(
         }
     }
     response.context_menu(|ui| copy_menu(ui, ctx.selection.ranges(), bytes));
+    if let Some(name) = response
+        .hover_pos()
+        .and_then(|pos| offset_at(pos.x))
+        .and_then(|offset| describe(&recognized, bytes, offset))
+    {
+        response.on_hover_text_at_pointer(name);
+    }
 }
 
 fn select_mode(modifiers: egui::Modifiers) -> SelectMode {

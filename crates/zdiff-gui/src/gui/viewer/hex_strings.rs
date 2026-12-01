@@ -8,6 +8,7 @@ use std::sync::{
 
 use eframe::egui;
 use zcommon::job::Job;
+use zcommon_ui::toggle::toggle_button;
 use zdiff::{cached_file::CachedFile, lexer::RawToken};
 
 use super::hex::is_same_side;
@@ -38,6 +39,7 @@ impl HexMode {
 pub struct HexSettings {
     pub mode: HexMode,
     pub min_string_len: usize,
+    pub recognize: bool,
 }
 
 impl Default for HexSettings {
@@ -45,6 +47,7 @@ impl Default for HexSettings {
         Self {
             mode: HexMode::default(),
             min_string_len: DEFAULT_MIN_STRING_LEN,
+            recognize: true,
         }
     }
 }
@@ -64,6 +67,14 @@ pub fn hex_mode_ui(ui: &mut egui::Ui, settings: &mut HexSettings) {
                 .prefix("min "),
         )
         .on_hover_text("Minimum string length in characters");
+    }
+    if settings.mode == HexMode::Bytes {
+        toggle_button(
+            ui,
+            &mut settings.recognize,
+            "Recognize",
+            "Mark a BOM or file signature at offset 0 and every CR LF pair; hover a mark for its name",
+        );
     }
 }
 
@@ -259,6 +270,14 @@ mod tests {
         let settings = HexSettings::default();
         assert_eq!(settings.mode, HexMode::Bytes);
         assert_eq!(settings.min_string_len, 4);
+    }
+
+    #[test]
+    fn recognition_marks_are_on_by_default_and_for_a_save_from_before_them() {
+        assert!(HexSettings::default().recognize);
+        let saved: HexSettings =
+            serde_json::from_str(r#"{"mode":"Bytes","min_string_len":4}"#).unwrap();
+        assert!(saved.recognize);
     }
 
     #[test]
