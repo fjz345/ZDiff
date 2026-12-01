@@ -129,20 +129,23 @@ pub(super) fn header_source_button(
 const SPACE_GLYPH_SIZE: Vec2 = egui::vec2(10.0, 4.0);
 
 // U+2423 (open box) is in none of egui's default fonts, so it is painted.
-pub(super) fn space_toggle_button(ui: &mut egui::Ui, value: &mut bool, tooltip: &str) -> bool {
+pub(super) fn space_toggle_button(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    default: bool,
+    tooltip: &str,
+) -> bool {
     let button = egui::Button::new("").selected(*value);
-    let response = ui.add_sized(TOGGLE_BUTTON_SIZE, button).on_hover_text(tooltip);
+    let response = ui
+        .add_sized(TOGGLE_BUTTON_SIZE, button)
+        .on_hover_text(toggle_reset_tooltip(tooltip, default));
     let half = SPACE_GLYPH_SIZE / 2.0;
     let center = response.rect.center() + egui::vec2(0.0, 2.0);
     let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)];
     let points = corners.map(|(x, y)| center + egui::vec2(x * half.x, y * half.y));
     let stroke = egui::Stroke::new(1.5, ui.visuals().strong_text_color());
     ui.painter().add(egui::Shape::line(points.to_vec(), stroke));
-    let clicked = response.clicked();
-    if clicked {
-        *value = !*value;
-    }
-    clicked
+    toggle_or_reset(&response, value, default)
 }
 
 const MARKER_TAG_MARGIN: Vec2 = egui::vec2(3.0, 1.0);
@@ -150,6 +153,7 @@ const MARKER_TAG_MARGIN: Vec2 = egui::vec2(3.0, 1.0);
 pub(super) fn marker_toggle_button(
     ui: &mut egui::Ui,
     value: &mut bool,
+    default: bool,
     marker: &str,
     tooltip: &str,
 ) -> bool {
@@ -181,17 +185,16 @@ pub(super) fn marker_toggle_button(
         let text_pos = egui::Align2::CENTER_CENTER.align_size_within_rect(galley.size(), tag);
         painter.galley(text_pos.min, galley, color);
     }
-    let clicked = response.response.on_hover_text(tooltip).clicked();
-    if clicked {
-        *value = !*value;
-    }
-    clicked
+    let response = response
+        .response
+        .on_hover_text(toggle_reset_tooltip(tooltip, default));
+    toggle_or_reset(&response, value, default)
 }
 
 /// Auto / Text / Hex for the current pair. A warning sign carries the fallback reason when the
 /// pair is shown in another viewer than it asked for.
 pub(super) fn text_mode_combo(ui: &mut egui::Ui, text_mode: &mut TextMode) {
-    egui::ComboBox::from_id_salt("text_mode")
+    let response = egui::ComboBox::from_id_salt("text_mode")
         .selected_text(text_mode.label())
         .width(125.0)
         .show_ui(ui, |ui| {
@@ -200,7 +203,11 @@ pub(super) fn text_mode_combo(ui: &mut egui::Ui, text_mode: &mut TextMode) {
             }
         })
         .response
-        .on_hover_text("How the text diff is laid out");
+        .on_hover_text(reset_tooltip(
+            "How the text diff is laid out",
+            TextMode::default().label(),
+        ));
+    reset_on_right_click(&response, text_mode, TextMode::default());
 }
 
 pub(super) fn viewer_override_combo(
@@ -209,7 +216,7 @@ pub(super) fn viewer_override_combo(
     fallback: Option<&str>,
 ) {
     let name = |kind: Option<ViewerKind>| kind.map_or("Auto", ViewerKind::name);
-    egui::ComboBox::from_id_salt("viewer_override")
+    let response = egui::ComboBox::from_id_salt("viewer_override")
         .selected_text(name(*viewer_override))
         .width(50.0)
         .show_ui(ui, |ui| {
@@ -219,7 +226,11 @@ pub(super) fn viewer_override_combo(
             }
         })
         .response
-        .on_hover_text("Viewer for this pair; resets when another pair is opened");
+        .on_hover_text(reset_tooltip(
+            "Viewer for this pair; resets when another pair is opened",
+            name(None),
+        ));
+    reset_on_right_click(&response, viewer_override, None);
     if let Some(reason) = fallback {
         ui.add(egui::Label::new("⚠").selectable(false))
             .on_hover_text(reason);

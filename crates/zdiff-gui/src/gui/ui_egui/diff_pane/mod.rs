@@ -109,7 +109,10 @@ use zcommon_ui::{
     presets::presets_menu,
     style_window::{collapsed_look, role_color, syntax_colors, void_look},
     table::{Rows, Split, SplitColumn, SplitTable, shared_width},
-    toggle::{TOGGLE_BUTTON_SIZE, toggle_button},
+    toggle::{
+        TOGGLE_BUTTON_SIZE, reset_on_right_click, reset_tooltip, toggle_button,
+        toggle_button_with_default, toggle_or_reset, toggle_reset_tooltip,
+    },
 };
 use zdiff::{
     cached_file::CachedFile,

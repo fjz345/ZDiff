@@ -7,6 +7,7 @@ use zcommon::change_map::{
 use zcommon_ui::{
     change_map::change_preview_ui,
     likeness::{likeness_bar, percent},
+    toggle::{reset_on_right_click, reset_tooltip},
 };
 use zdiff::{
     change_count::TextLikeness,
@@ -169,7 +170,8 @@ pub(super) fn likeness_ui(ui: &mut egui::Ui, ctx: &mut FileDiffPaneCtx, text_vie
     match metrics {
         Metrics::Text(chosen, phases) => {
             let shown = shown_text_metric(*chosen, phases);
-            metric_combo(ui, shown.label(), |ui| {
+            let default = TextMetric::default();
+            let response = metric_combo(ui, shown.label(), default.label(), |ui| {
                 for &metric in text_metrics(phases) {
                     if ui
                         .selectable_label(metric == shown, metric.label())
@@ -179,14 +181,19 @@ pub(super) fn likeness_ui(ui: &mut egui::Ui, ctx: &mut FileDiffPaneCtx, text_vie
                         *chosen = metric;
                     }
                 }
-            })
+            });
+            reset_on_right_click(&response, chosen, default);
         }
-        Metrics::Pixel(chosen) => metric_combo(ui, chosen.label(), |ui| {
-            for metric in PixelMetric::ALL {
-                ui.selectable_value(chosen, metric, metric.label())
-                    .on_hover_text(metric.description());
-            }
-        }),
+        Metrics::Pixel(chosen) => {
+            let default = PixelMetric::default();
+            let response = metric_combo(ui, chosen.label(), default.label(), |ui| {
+                for metric in PixelMetric::ALL {
+                    ui.selectable_value(chosen, metric, metric.label())
+                        .on_hover_text(metric.description());
+                }
+            });
+            reset_on_right_click(&response, chosen, default);
+        }
         Metrics::Fixed { label, about } => fixed_metric(ui, label, about),
     }
     ui.separator();
@@ -282,12 +289,17 @@ fn readout_ui(ui: &mut egui::Ui, readout: &Likeness, preview: Option<PreviewKey>
     }
 }
 
-fn metric_combo(ui: &mut egui::Ui, selected: &str, options: impl FnOnce(&mut egui::Ui)) {
+fn metric_combo(
+    ui: &mut egui::Ui,
+    selected: &str,
+    default: &str,
+    options: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     egui::ComboBox::from_id_salt("likeness_metric")
         .selected_text(selected)
         .show_ui(ui, options)
         .response
-        .on_hover_text("How the likeness is measured");
+        .on_hover_text(reset_tooltip("How the likeness is measured", default))
 }
 
 fn fixed_metric(ui: &mut egui::Ui, label: &str, about: &str) {

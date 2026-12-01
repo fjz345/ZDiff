@@ -1402,6 +1402,38 @@ fn a_marked_file_the_state_filter_hides_still_pairs_from_the_other_side() {
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
 }
 
+fn right_click_text(ctx: &egui::Context, app: &mut ZApp, text: &str) {
+    let (_, pos) = painted_texts(ctx, app, Vec::new())
+        .into_iter()
+        .find(|(painted, _)| painted == text)
+        .unwrap_or_else(|| panic!("{text:?} is not painted"));
+    click_at(ctx, app, pos, egui::PointerButton::Secondary, 1);
+}
+
+#[test]
+fn right_clicking_the_state_filter_resets_it_to_all() {
+    let dirs = folder_dirs();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    app.folder.state_mut().diff_filter.states = StateSet::DIFF;
+
+    right_click_text(&ctx, &mut app, "Δ");
+
+    assert_eq!(app.folder.state_mut().diff_filter.states, StateSet::ALL);
+}
+
+#[test]
+fn right_clicking_the_text_mode_resets_it_to_side_by_side_without_opening_it() {
+    let dir = tempdir().unwrap();
+    let pair = write_pair(dir.path(), "txt", b"a\nb\n", b"a\nc\n");
+    let (ctx, mut app) = loaded_app(&pair, |state| state.text_mode = TextMode::Unified);
+
+    right_click_text(&ctx, &mut app, "Unified");
+
+    assert_eq!(app.state.as_mut().unwrap().ctx_mut().text_mode, TextMode::SideBySide);
+    let texts = frame_texts(&ctx, &mut app, Vec::new());
+    assert!(!texts.iter().any(|t| t == "Patch"), "the text mode popup opened");
+}
+
 fn show_map(ctx: &egui::Context, app: &mut ZApp) {
     frame_texts(ctx, app, key_press(egui::Key::M, CTRL));
     frame_texts(ctx, app, Vec::new());

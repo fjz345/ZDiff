@@ -885,7 +885,7 @@ pub fn root_of_side(side: &UniversalPath) -> Option<PathBuf> {
     }
 }
 
-fn default_likeness_bar() -> bool {
+pub(crate) fn default_likeness_bar() -> bool {
     true
 }
 
