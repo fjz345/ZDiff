@@ -40,6 +40,7 @@ impl ByteSelection {
                 self.committed.clear();
                 self.anchor = Some(offset);
             }
+            SelectMode::Extend if !self.spans_anchor && self.anchor == Some(offset) => return,
             SelectMode::Extend => {}
             SelectMode::Toggle => {
                 self.anchor = Some(offset);
@@ -238,6 +239,13 @@ mod tests {
         assert_eq!(s.active(), 20);
         s.apply(21, Extend);
         assert_eq!(s.ranges(), [21..30]);
+    }
+
+    #[test]
+    fn extending_to_a_toggled_off_anchor_itself_keeps_it_off() {
+        let s = selection(&[(2, Replace), (6, Extend), (4, Toggle), (4, Extend)]);
+        assert_eq!(s.ranges(), [2..4, 5..7]);
+        assert_eq!(s.active(), 4);
     }
 
     #[test]

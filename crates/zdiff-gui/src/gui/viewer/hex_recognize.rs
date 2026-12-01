@@ -69,7 +69,7 @@ fn file_signatures(bytes: &[u8]) -> Vec<Recognized> {
     ]
 }
 
-/// Sequences with a byte in `window`. They never overlap, so a byte has at most one name.
+/// The sequences never overlap, so a byte has at most one name.
 pub fn recognized_in(bytes: &[u8], window: Range<usize>) -> Vec<Recognized> {
     let mut found = file_signatures(bytes);
     for start in window.start.saturating_sub(1)..window.end {

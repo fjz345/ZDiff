@@ -804,8 +804,9 @@ fn side_row_label(
         let pointer = &i.pointer;
         (pointer.primary_pressed(), pointer.primary_down(), pointer.press_origin(), i.modifiers)
     });
+    // A tap releasing in its press frame is only `clicked`: egui drops the button-down state.
     if pressed
-        && response.is_pointer_button_down_on()
+        && (response.is_pointer_button_down_on() || (response.clicked() && !primary_down))
         && let Some(offset) = response.interact_pointer_pos().and_then(|pos| offset_at(pos.x))
     {
         ctx.copy_side.set(side);
@@ -833,7 +834,8 @@ fn side_row_label(
                 true => 0,
                 false => HEX_ROW_BYTES - 1,
             });
-            let event = ((target_row * HEX_ROW_BYTES + byte).min(len - 1), SelectMode::Extend);            let mut events = ctx.select_events.borrow_mut();
+            let event = ((target_row * HEX_ROW_BYTES + byte).min(len - 1), SelectMode::Extend);
+            let mut events = ctx.select_events.borrow_mut();
             if events.last() != Some(&event) {
                 events.push(event);
             }
