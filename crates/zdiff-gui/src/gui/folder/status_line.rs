@@ -1,10 +1,12 @@
 use eframe::egui;
 use std::time::Duration;
 use zcommon::universal_path::UniversalPath;
+use zcommon_ui::style_window::role_color;
 use zdiff_folder::scan::SkippedEntry;
 
 use crate::folder::{
-    fs_tree::{DiffState, VisibleRowTwoFolderDiff},
+    compare_picks::{ComparePicks, pick_key_text},
+    fs_tree::{DiffState, FolderRole, VisibleRowTwoFolderDiff},
     roots::Side,
 };
 
@@ -99,6 +101,20 @@ pub fn ui_status_summary(
             }
         }
     });
+}
+
+pub fn ui_compare_picks(
+    ui: &mut egui::Ui,
+    picks: &ComparePicks,
+    swapped: bool,
+    diff_key: Option<&str>,
+) {
+    let pick_key = pick_key_text(ui.ctx());
+    if let Some(text) = picks.status_text(swapped, diff_key, &pick_key) {
+        let color = role_color(ui.ctx(), FolderRole::PickOutline);
+        ui.colored_label(color, text)
+            .on_hover_text(picks.rel_paths());
+    }
 }
 
 pub fn ui_tool_message(ui: &mut egui::Ui, message: Option<&ToolMessage>) {

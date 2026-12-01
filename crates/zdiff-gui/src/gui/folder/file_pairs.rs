@@ -142,7 +142,7 @@ pub fn one_sided_files(rows: &[VisibleRowTwoFolderDiff]) -> OneSidedFiles {
     })
 }
 
-fn file_name(rel_path: &str) -> &str {
+pub(crate) fn file_name(rel_path: &str) -> &str {
     rel_path.rsplit_once('/').map_or(rel_path, |(_, name)| name)
 }
 

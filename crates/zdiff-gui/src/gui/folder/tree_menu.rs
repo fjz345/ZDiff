@@ -70,6 +70,13 @@ pub fn row_menu(
     })
 }
 
+#[derive(Clone, Copy)]
+pub struct RowMenuKeys<'a> {
+    pub keymap: Option<&'a Keymap<FolderAction>>,
+    pub opens_diff: bool,
+    pub opens_file: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum RowAction {
     OpenDiff,
@@ -85,8 +92,7 @@ pub fn show_row_menu(
     menu: &RowMenu,
     paths: [Option<&Path>; 2],
     clicked: Side,
-    open_keys: Option<&Keymap<FolderAction>>,
-    key_opens_this_file: bool,
+    keys: RowMenuKeys,
     row_items: impl FnOnce(&mut egui::Ui),
 ) -> Option<RowAction> {
     let mut action = None;
@@ -96,7 +102,7 @@ pub fn show_row_menu(
                     shortcut: Option<FolderAction>,
                     on_click: &dyn Fn() -> RowAction| {
         let mut button = egui::Button::new(text);
-        let shortcut = shortcut.zip(open_keys);
+        let shortcut = shortcut.zip(keys.keymap);
         if let Some(shortcut) = shortcut.and_then(|(action, keys)| keys.first_shortcut_text(action)) {
             button = button.shortcut_text(shortcut);
         }
@@ -119,10 +125,11 @@ pub fn show_row_menu(
         path.expect("the menu only offers items for sides that exist")
             .to_path_buf()
     };
-    item(ui, menu.open_diff, "Open Diff", Some(FolderAction::OpenDiff), &|| {
+    let open_diff_key = keys.opens_diff.then_some(FolderAction::OpenDiff);
+    item(ui, menu.open_diff, "Open Diff", open_diff_key, &|| {
         RowAction::OpenDiff
     });
-    let open_file_key = key_opens_this_file.then_some(FolderAction::OpenFile);
+    let open_file_key = keys.opens_file.then_some(FolderAction::OpenFile);
     item(ui, menu.open_file, "Open File", open_file_key, &|| {
         RowAction::OpenFile
     });

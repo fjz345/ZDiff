@@ -1402,6 +1402,81 @@ fn a_marked_file_the_state_filter_hides_still_pairs_from_the_other_side() {
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
 }
 
+fn ctrl_click_at(ctx: &egui::Context, app: &mut ZApp, pos: egui::Pos2) {
+    frame_texts(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+    let mut frame = eframe::Frame::_new_kittest();
+    for pressed in [true, false] {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            modifiers: CTRL,
+            events: vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: CTRL,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| eframe::App::update(app, ctx, &mut frame));
+    }
+}
+
+fn ctrl_d(ctx: &egui::Context, app: &mut ZApp) {
+    let mut events = key_press(egui::Key::D, CTRL);
+    events.push(egui::Event::Key {
+        key: egui::Key::D,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: CTRL,
+    });
+    frame_texts(ctx, app, events);
+}
+
+#[test]
+fn ctrl_click_picks_two_files_that_ctrl_d_diffs_from_one_folder_or_across_and_esc_clears() {
+    let dirs = folder_dirs();
+    for (name, text) in [("a.txt", "a\nb\n"), ("b.txt", "a\nc\n")] {
+        std::fs::write(dirs[0].path().join(name), text).unwrap();
+    }
+    let [left, right] = dirs.each_ref().map(|dir| dir.path().to_owned());
+
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let folders = sides(&mut app);
+    let cursor = app.folder.cursor_mut().clone();
+    for name in ["a.txt", "b.txt"] {
+        let pos = painted_at(&ctx, &mut app, name);
+        ctrl_click_at(&ctx, &mut app, pos);
+    }
+    assert_eq!(*app.folder.cursor_mut(), cursor);
+    ctrl_d(&ctx, &mut app);
+    assert_eq!(
+        sides(&mut app),
+        [left.join("a.txt"), left.join("b.txt")].map(UniversalPath::Local)
+    );
+    frames_until_the_text_diff_shows(&ctx, &mut app);
+    mouse_nav(&ctx, &mut app, egui::PointerButton::Extra1);
+    assert_eq!(viewers(&mut app), Some(Viewers::Folders));
+    frame_texts(
+        &ctx,
+        &mut app,
+        key_press(egui::Key::Escape, egui::Modifiers::NONE),
+    );
+    ctrl_d(&ctx, &mut app);
+    assert_eq!(sides(&mut app), folders);
+
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    for name in [FOLDER_NAMES[1], "a.txt"] {
+        let pos = painted_at(&ctx, &mut app, name);
+        ctrl_click_at(&ctx, &mut app, pos);
+    }
+    ctrl_d(&ctx, &mut app);
+    assert_eq!(
+        sides(&mut app),
+        [left.join("a.txt"), right.join(FOLDER_NAMES[1])].map(UniversalPath::Local)
+    );
+}
+
 #[test]
 fn right_clicking_a_line_number_opens_the_same_menu_as_its_code() {
     let dir = tempdir().unwrap();

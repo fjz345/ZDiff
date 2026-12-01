@@ -7,6 +7,7 @@ use zcommon_ui::{keymap::Keymap, pane::toolbar_group};
 use zdiff_folder::{external_diff_tool::DiffToolConfig, filter::PathFilter};
 
 use crate::folder::{
+    compare_picks::ComparePicks,
     duplicate_files_pane::DuplicateFilesPaneCtx,
     file_pairs::FilePairs,
     folder_keymap::FolderAction,
@@ -93,6 +94,7 @@ pub struct TreeBehavior<'a, 'b> {
     pub tolerance: &'a mut Tolerance,
     pub tree_compare: &'a TreeCompare,
     pub file_pairs: &'a mut FilePairs,
+    pub compare_picks: &'a mut ComparePicks,
     pub find: &'a mut TreeFindView<'b>,
     pub keyboard_taken: bool,
     pub actions: &'a [FolderAction],
@@ -115,6 +117,7 @@ impl<'a, 'b> TreeBehavior<'a, 'b> {
             tolerance: self.tolerance,
             tree_compare: self.tree_compare,
             file_pairs: self.file_pairs,
+            compare_picks: self.compare_picks,
             find: self.find,
             path_diff_view: self.path_diff_view,
             keyboard_taken: self.keyboard_taken,

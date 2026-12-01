@@ -3,6 +3,7 @@ use super::*;
 pub struct TwoFolderTable<'a, 'b> {
     pub compare: &'a TreeCompare,
     pub file_pairs: &'a mut FilePairs,
+    pub compare_picks: &'a mut ComparePicks,
     pub likeness_bar: bool,
     pub details: bool,
     pub tolerance: &'a Tolerance,
@@ -90,6 +91,10 @@ pub fn draw_ui_folder_tree(
     let two_folder_mode = matches!(mode, TreeMode::TwoFolder(_));
     let details = matches!(&mode, TreeMode::TwoFolder(table) if table.details);
     let tool_message_before = tool_message.clone();
+    let picked_pair = match &mode {
+        TreeMode::TwoFolder(two_folder) => two_folder.compare_picks.pair(),
+        TreeMode::SingleSide { .. } => None,
+    };
 
     // Every frame rather than at each rebuild or collapse: filter, rescan, the collapse
     // buttons and the expander arrows all change the rows, and this sees all of them.
@@ -146,6 +151,11 @@ pub fn draw_ui_folder_tree(
         let target = match action {
             FolderAction::NextDiff => cursor.next_diff(cursor_rows),
             FolderAction::PrevDiff => cursor.prev_diff(cursor_rows),
+            FolderAction::OpenDiff if let Some(pair) = &picked_pair => {
+                let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+                *tool_message = open_picked_diff(views, pair, diff_tool_config);
+                continue;
+            }
             FolderAction::OpenDiff | FolderAction::OpenFile => {
                 let Some(CursorRequest::Open(rel_path)) = cursor.enter(cursor_rows) else {
                     continue;
@@ -253,6 +263,7 @@ pub fn draw_ui_folder_tree(
     let mut center_double_clicked_row = None;
     let mut row_action = None;
     let mut pair_edit = None;
+    let mut pick_edit = None;
     let mut chip_event = None;
 
     let (mut two_folder, pending_deletion, mut node_columns, mut extra_menu) = match mode {
@@ -275,6 +286,7 @@ pub fn draw_ui_folder_tree(
             .as_ref()
             .map(|(side, rel_path)| (*side, rel_path.as_str())),
     });
+    let picks = two_folder.as_ref().map(|t| t.compare_picks.clone());
     let shown = shown_sides(two_folder.as_ref().is_some_and(|t| t.swapped));
     let (find_matcher, match_path, find_chip_query) =
         two_folder
@@ -328,6 +340,7 @@ pub fn draw_ui_folder_tree(
                         shown,
                     }),
                     pairing,
+                    picks: picks.as_ref(),
                     open_keys,
                 }
             };
@@ -361,6 +374,9 @@ pub fn draw_ui_folder_tree(
                 }
                 if cell.pair_edit.is_some() {
                     pair_edit = cell.pair_edit;
+                }
+                if cell.pick_edit.is_some() {
+                    pick_edit = cell.pick_edit;
                 }
             };
 
@@ -539,6 +555,13 @@ pub fn draw_ui_folder_tree(
         two_folder.find.chip_event = chip_event;
         if let Some(edit) = pair_edit {
             two_folder.file_pairs.request(edit);
+        }
+        if let Some(edit) = pick_edit {
+            if let Some(pair) = two_folder.compare_picks.apply(edit) {
+                let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
+                *tool_message = open_picked_diff(views, &pair, diff_tool_config);
+            }
+            ui.ctx().request_repaint();
         }
     }
 
