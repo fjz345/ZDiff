@@ -883,11 +883,6 @@ impl FileDiffPane {
                                     };
                                     let shown_rows = diff_rows.map_or(0, |rows| rows.len());
                                     let table_x = area.x_range();
-                                    let links_column = if unified.is_some() || has_file[shown[0]] {
-                                        SplitColumn::Left
-                                    } else {
-                                        SplitColumn::Right
-                                    };
                                     let block_header_scopes = scope_diff
                                         .filter(|_| ctx.scope_block_headers)
                                         .map(|d| {
@@ -898,7 +893,6 @@ impl FileDiffPane {
                                             (d, scopes)
                                         });
                                     let cell = |row_index: usize, column: SplitColumn, ui: &mut egui::Ui| {
-                                            let links = column == links_column;
                                             let column = if unified.is_some() { column } else { data_column(column) };
                                             if let Some(hex_view) = &ctx.hex_view {
                                                 hex::cell(ui, hex_view, row_index, column);
@@ -930,7 +924,6 @@ impl FileDiffPane {
                                                     let band = block.filter(|block| !block.expanded()).map(|block| BlockBand {
                                                         block,
                                                         shown_rows,
-                                                        links: true,
                                                         hovered: row_hovered(ui, table_x),
                                                         request: &mut *ctx.block_toggle_request,
                                                     });
@@ -1001,7 +994,7 @@ impl FileDiffPane {
                                                     if let Some(block) = expanded_block
                                                         && row_hovered(ui, table_x)
                                                     {
-                                                        collapse_chevron(ui, block, &mut *ctx.block_toggle_request);
+                                                        collapse_chevron(ui, u.side, block, &mut *ctx.block_toggle_request);
                                                     }
                                                 }
                                                 return;
@@ -1050,7 +1043,6 @@ impl FileDiffPane {
                                                     let band = block.filter(|block| !block.expanded()).map(|block| BlockBand {
                                                         block,
                                                         shown_rows,
-                                                        links,
                                                         hovered: row_hovered(ui, table_x),
                                                         request: &mut *ctx.block_toggle_request,
                                                     });
@@ -1094,7 +1086,7 @@ impl FileDiffPane {
                                                         && !block.expanded()
                                                     {
                                                         let chain = block_scopes(scopes, &d.diff_rows, &d.precomputed_diffs, block.rows.end, side_index);
-                                                        let label_right = collapsed_label_right(ui, row_rect.left(), gutter, block, links.then_some(shown_rows));
+                                                        let label_right = collapsed_label_right(ui, row_rect.left(), gutter, block);
                                                         let crumbs = row_rect.with_min_x(label_right + 2.0 * ui.spacing().item_spacing.x);
                                                         let id = scope_bar_id.with(("block", side_index, block.key));
                                                         let clicked = show_crumbs(ui, ui.painter(), id, crumbs, &chain, &file.contents, &mono_font);
@@ -1137,11 +1129,10 @@ impl FileDiffPane {
                                                             paint_trace_gutter(&cell_ui, trace, side, content, gutter.width());
                                                         }
                                                     }
-                                                    if links
-                                                        && let Some(block) = expanded_block
+                                                    if let Some(block) = expanded_block
                                                         && row_hovered(ui, table_x)
                                                     {
-                                                        collapse_chevron(ui, block, &mut *ctx.block_toggle_request);
+                                                        collapse_chevron(ui, side, block, &mut *ctx.block_toggle_request);
                                                     }
                                                 }
 

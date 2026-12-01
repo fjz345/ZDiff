@@ -348,7 +348,7 @@ pub fn block_with_buttons_at(blocks: &[RowBlock], row: usize) -> Option<&RowBloc
     (block.button_row() == row).then_some(block)
 }
 
-pub const EXPAND_STEP: usize = 20;
+pub const EXPAND_STEP: usize = 10;
 
 /// How many of a block's hidden rows are revealed at each end. Both ends meeting or overlapping
 /// reveal the whole block.
@@ -1695,8 +1695,8 @@ impl DiffProcessor {
         });
     }
 
-    /// Reveals the block's rows from the line opening the scope that encloses the change below
-    /// the block. The whole block when that line isn't hidden in it.
+    /// Reveals the block's rows from the signature of the next scope, still hidden, that encloses
+    /// the change below the block. The whole block when no such scope opens in its hidden rows.
     pub fn expand_block_to_scope(&mut self, key: usize) {
         let from = self
             .get_minimal_diff_ctx()
@@ -1786,9 +1786,10 @@ impl DiffProcessor {
     }
 }
 
-/// Index of the first hidden row of block `key` that a scope expansion reveals: the line above the
-/// scope opening, which holds the signature of an Allman-style `{`. `None` when no scope opens
-/// inside the block, or no change follows it.
+/// Index of the first hidden row of block `key` that a scope expansion reveals: the signature start
+/// of the nearest scope opening in the rows still hidden. Scopes opening in revealed rows are
+/// stepped past, so each expansion reaches the next outer scope. `None` when no scope opens in the
+/// hidden rows, or no change follows the block.
 fn scope_reveal_from(ctx: &MinimalDiffCtx, key: usize) -> Option<usize> {
     let block = ctx.row_blocks.iter().find(|block| block.key == key)?;
     let hidden = &ctx
@@ -1815,12 +1816,16 @@ fn scope_reveal_from(ctx: &MinimalDiffCtx, key: usize) -> Option<usize> {
         }
         _ => String::new(),
     };
-    let hidden: Vec<String> = hidden.iter().map(text).collect();
-    let below: Vec<String> = ctx.diff_rows[block.rows.end..change]
+    let hidden: Vec<String> = hidden[block.top..block.top + block.hidden]
         .iter()
         .map(text)
         .collect();
-    scope::scope_opening(&hidden, &below).map(|opening| opening.saturating_sub(1))
+    let below: Vec<String> = ctx.diff_rows[block.button_row() + 1..change]
+        .iter()
+        .map(text)
+        .collect();
+    let opening = scope::scope_opening(&hidden, &below)?;
+    Some(block.top + scope::signature_start(&hidden, opening))
 }
 
 /// The rows shown with some collapsed blocks expanded, built once per change.
@@ -3408,8 +3413,8 @@ mod tests {
 
             fn wide_gap_pair(dir: &Path) -> Pair {
                 let write = |name: &str, edit: bool| {
-                    let contents: String = (1..=60)
-                        .map(|n| match edit && (n == 3 || n == 58) {
+                    let contents: String = (1..=35)
+                        .map(|n| match edit && (n == 3 || n == 33) {
                             true => format!("edit_{n}\n"),
                             false => format!("keep_{n}\n"),
                         })
@@ -3435,22 +3440,22 @@ mod tests {
                 processor.toggle_block(key, BlockToggle::ExpandDown);
                 let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
 
-                assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key + 20]);
+                assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key + 10]);
                 assert_eq!(
-                    left_lines(&ctx.diff_rows[key..key + 20]),
-                    (6..=25).collect::<Vec<_>>()
+                    left_lines(&ctx.diff_rows[key..key + 10]),
+                    (6..=15).collect::<Vec<_>>()
                 );
-                assert_eq!(line_nums(&ctx.diff_rows[key + 21]), (56, 56));
+                assert_eq!(line_nums(&ctx.diff_rows[key + 11]), (31, 31));
                 assert_eq!(
                     *ctx.row_blocks,
                     vec![RowBlock {
                         key,
-                        rows: key..key + 21,
-                        top: 20,
-                        hidden: 30
+                        rows: key..key + 11,
+                        top: 10,
+                        hidden: 15
                     }]
                 );
-                assert_eq!(ctx.precomputed_file_rows.1[24], key + 19);
+                assert_eq!(ctx.precomputed_file_rows.1[14], key + 9);
             }
 
             #[test]
@@ -3466,16 +3471,16 @@ mod tests {
                 assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key]);
                 assert_eq!(line_nums(&ctx.diff_rows[key - 1]), (5, 5));
                 assert_eq!(
-                    left_lines(&ctx.diff_rows[key + 1..key + 21]),
-                    (36..=55).collect::<Vec<_>>()
+                    left_lines(&ctx.diff_rows[key + 1..key + 11]),
+                    (21..=30).collect::<Vec<_>>()
                 );
                 assert_eq!(
                     *ctx.row_blocks,
                     vec![RowBlock {
                         key,
-                        rows: key..key + 21,
+                        rows: key..key + 11,
                         top: 0,
-                        hidden: 30
+                        hidden: 15
                     }]
                 );
             }
@@ -3491,22 +3496,22 @@ mod tests {
                 processor.toggle_block(key, BlockToggle::ExpandDown);
                 processor.toggle_block(key, BlockToggle::ExpandUp);
                 let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
-                assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key + 20]);
+                assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key + 10]);
                 assert_eq!(
-                    left_lines(&ctx.diff_rows[key..key + 20]),
-                    (6..=25).collect::<Vec<_>>()
+                    left_lines(&ctx.diff_rows[key..key + 10]),
+                    (6..=15).collect::<Vec<_>>()
                 );
                 assert_eq!(
-                    left_lines(&ctx.diff_rows[key + 21..key + 41]),
-                    (36..=55).collect::<Vec<_>>()
+                    left_lines(&ctx.diff_rows[key + 11..key + 21]),
+                    (21..=30).collect::<Vec<_>>()
                 );
                 assert_eq!(
                     *ctx.row_blocks,
                     vec![RowBlock {
                         key,
-                        rows: key..key + 41,
-                        top: 20,
-                        hidden: 10
+                        rows: key..key + 21,
+                        top: 10,
+                        hidden: 5
                     }]
                 );
 
@@ -3520,7 +3525,7 @@ mod tests {
                     *ctx.row_blocks,
                     vec![RowBlock {
                         key,
-                        rows: key..key + 50,
+                        rows: key..key + 25,
                         top: 0,
                         hidden: 0
                     }]
@@ -3541,7 +3546,7 @@ mod tests {
                 let pair = wide_gap_pair(dir.path());
                 let (mut processor, collapsed) = opened(&diff_only(&pair, 2));
                 let key = only_block(&collapsed);
-                let below = row_of_left_line(&collapsed.diff_rows, 57);
+                let below = row_of_left_line(&collapsed.diff_rows, 32);
                 processor.active_highlights = vec![key - 1, below].into();
 
                 processor.toggle_block(key, BlockToggle::ExpandDown);
@@ -3550,9 +3555,9 @@ mod tests {
 
                 assert_eq!(
                     processor.active_highlights.to_vec(),
-                    [key - 1, row_of_left_line(&ctx.diff_rows, 57)]
+                    [key - 1, row_of_left_line(&ctx.diff_rows, 32)]
                 );
-                assert_eq!(row_of_left_line(&ctx.diff_rows, 57), below + 40);
+                assert_eq!(row_of_left_line(&ctx.diff_rows, 32), below + 20);
             }
 
             #[test]
@@ -3563,16 +3568,16 @@ mod tests {
                 let key = only_block(&collapsed);
 
                 processor.toggle_block(key, BlockToggle::ExpandDown);
-                processor.reveal_line(ActiveSide::Right, 49);
+                processor.reveal_line(ActiveSide::Right, 24);
                 processor.reveal_line(ActiveSide::Right, 9);
                 let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
 
-                assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key + 20]);
+                assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key + 10]);
                 assert_eq!(
-                    left_lines(&ctx.diff_rows[key + 21..key + 27]),
-                    (50..=55).collect::<Vec<_>>()
+                    left_lines(&ctx.diff_rows[key + 11..key + 17]),
+                    (25..=30).collect::<Vec<_>>()
                 );
-                assert_eq!(ctx.row_blocks[0].hidden, 24);
+                assert_eq!(ctx.row_blocks[0].hidden, 9);
             }
 
             #[test]
@@ -3744,7 +3749,7 @@ mod tests {
             }
 
             #[test]
-            fn expanding_to_scope_reveals_from_above_the_scope_opening_to_the_block_bottom() {
+            fn expanding_to_scope_reveals_from_the_scope_opening_to_the_block_bottom() {
                 let dir = tempfile::tempdir().unwrap();
                 let pair = scope_pair(dir.path());
                 let (mut processor, collapsed) = opened(&diff_only(&pair, 2));
@@ -3753,21 +3758,20 @@ mod tests {
                 processor.expand_block_to_scope(key);
                 let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
 
-                // Line 6 stays behind the Collapsed row.
                 assert_eq!(collapsed_rows(&ctx.diff_rows), vec![key]);
-                let shown: Vec<_> = ctx.diff_rows[key + 1..key + 10]
+                let shown: Vec<_> = ctx.diff_rows[key + 1..key + 9]
                     .iter()
                     .map(line_nums)
                     .collect();
-                let expected: Vec<_> = (7..=15).map(|n| (n, n)).collect();
+                let expected: Vec<_> = (8..=15).map(|n| (n, n)).collect();
                 assert_eq!(shown, expected);
                 assert_eq!(
                     *ctx.row_blocks,
                     vec![RowBlock {
                         key,
-                        rows: key..key + 10,
+                        rows: key..key + 9,
                         top: 0,
-                        hidden: 1
+                        hidden: 2
                     }]
                 );
                 assert_eq!(
@@ -3775,11 +3779,57 @@ mod tests {
                     format!("{:?}", &collapsed.diff_rows[..=key])
                 );
                 assert_eq!(
-                    format!("{:?}", &ctx.diff_rows[key + 10..]),
+                    format!("{:?}", &ctx.diff_rows[key + 9..]),
                     format!("{:?}", &collapsed.diff_rows[key + 1..])
                 );
-                assert_eq!(ctx.precomputed_file_rows.0[6], key + 1);
-                assert_eq!(ctx.precomputed_file_rows.1[14], key + 9);
+                assert_eq!(ctx.precomputed_file_rows.0[7], key + 1);
+                assert_eq!(ctx.precomputed_file_rows.1[14], key + 8);
+            }
+
+            #[test]
+            fn expanding_to_scope_again_reaches_each_outer_scope_then_expands_the_rest() {
+                let dir = tempfile::tempdir().unwrap();
+                let write = |name: &str, edit: bool| {
+                    let contents: String = (1..=22)
+                        .map(|n| match n {
+                            8 => "impl A {\n".to_string(),
+                            9 => "    fn a() {\n".to_string(),
+                            11 | 21 => "    }\n".to_string(),
+                            12 => "    #[inline]\n".to_string(),
+                            13 => "    fn b(\n".to_string(),
+                            14 => "        x: u32,\n".to_string(),
+                            15 => "    ) {\n".to_string(),
+                            22 => "}\n".to_string(),
+                            3 | 20 if edit => format!("        edit_{n}\n"),
+                            _ => format!("        keep_{n}\n"),
+                        })
+                        .collect();
+                    let path = dir.path().join(name);
+                    std::fs::write(&path, contents).unwrap();
+                    load(&UniversalPath::from(path))
+                };
+                let pair = (write("left.rs", false), write("right.rs", true));
+                let (mut processor, collapsed) = opened(&diff_only(&pair, 2));
+                let key = only_block(&collapsed);
+                let (_, full) = opened(&input(&pair.0, &pair.1));
+                let first_revealed = |ctx: &MinimalDiffCtx| line_nums(&ctx.diff_rows[key + 1]);
+
+                processor.expand_block_to_scope(key);
+                let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
+                assert_eq!(first_revealed(&ctx), (12, 12));
+                assert_eq!(ctx.row_blocks[0].hidden, 6);
+
+                processor.expand_block_to_scope(key);
+                let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
+                assert_eq!(first_revealed(&ctx), (8, 8));
+                assert_eq!(ctx.row_blocks[0].hidden, 2);
+
+                processor.expand_block_to_scope(key);
+                let ctx = processor.get_minimal_diff_ctx().expect("diff still shown");
+                assert_eq!(
+                    format!("{:?}", ctx.diff_rows),
+                    format!("{:?}", full.diff_rows)
+                );
             }
 
             #[test]

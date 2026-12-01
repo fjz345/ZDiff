@@ -358,12 +358,12 @@ impl FileDiffPane {
                     role_color(ui.ctx(), FileRole::CollapsedRow),
                     highlight,
                 );
+                let band_id = |block: &RowBlock| egui::Id::new(("block_band", block.key, side as usize));
                 if let Some(band) = &mut band {
                     if band.hovered {
                         paint_band_hover(ui, extended_rect);
                     }
-                    let id = egui::Id::new(("block_band", band.block.key, side as usize));
-                    band_hit(ui, id, band.block, band.shown_rows, band.request);
+                    band_hit(ui, band_id(band.block), band.block, band.shown_rows, band.request);
                 }
 
                 ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
@@ -383,8 +383,9 @@ impl FileDiffPane {
 
                         let block = band.as_ref().map(|band| band.block);
                         ui.add(egui::Label::new(collapsed_label(block)).selectable(false));
-                        if let Some(band) = band.as_mut().filter(|band| band.links) {
-                            band_links(ui, band.block, band.shown_rows, band.request);
+                        if let Some(band) = band.as_mut() {
+                            let id = band_id(band.block);
+                            band_buttons(ui, id, band.block, band.shown_rows, band.request);
                         }
 
                         if selectable {
@@ -421,7 +422,6 @@ pub(super) fn collapsed_label_right(
     row_left: f32,
     gutter: Gutter,
     block: &RowBlock,
-    links_shown_rows: Option<usize>,
 ) -> f32 {
     let label = egui::WidgetText::from(collapsed_label(Some(block))).into_galley(
         ui,
@@ -429,8 +429,7 @@ pub(super) fn collapsed_label_right(
         f32::INFINITY,
         egui::FontSelection::Default,
     );
-    let links = links_shown_rows.map_or(0.0, |shown_rows| band_links_width(ui, block, shown_rows));
-    row_left + gutter.width() + GUTTER_GAP + label.size().x + links
+    row_left + gutter.width() + GUTTER_GAP + label.size().x + band_buttons_width(ui, block)
 }
 
 pub(super) const STRIPE_SPACING: f32 = 8.0;
