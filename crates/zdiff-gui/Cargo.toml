@@ -23,6 +23,7 @@ eframe = { version = "0.33.3", features = ["wayland", "x11"] }
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Time", "Win32_UI_Shell"] }
 # The implement macro expands to ::windows_core paths.
 windows-core = "0.62.2"
+clipboard-win = "5.4.1"
 
 [dependencies]
 zcommon = { path = "../zcommon", features = ["serde"] }

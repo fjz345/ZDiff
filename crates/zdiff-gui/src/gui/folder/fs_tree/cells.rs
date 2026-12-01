@@ -125,7 +125,7 @@ fn open_in_app(
     }
 }
 
-fn in_app_path((content, path): (ContentSource, PathBuf)) -> io::Result<UniversalPath> {
+pub(crate) fn in_app_path((content, path): (ContentSource, PathBuf)) -> io::Result<UniversalPath> {
     match content {
         ContentSource::Disk => Ok(UniversalPath::Local(path)),
         ContentSource::Git(content) => {

@@ -36,6 +36,7 @@ use zdiff_folder::fs::FileSystemModel;
 use zdiff_folder::fs::FsNodeId;
 use zdiff_folder::vcs_source::ContentSource;
 
+use crate::clipboard;
 use crate::folder::export::{duplicates_report, save_report};
 use crate::folder::folder_keymap::FolderAction;
 use crate::folder::fs_tree::CursorRowsCache;
@@ -47,6 +48,7 @@ use crate::folder::fs_tree::RowsId;
 use crate::folder::fs_tree::TreeMode;
 use crate::folder::fs_tree::VisibleRowTwoFolderDiff;
 use crate::folder::fs_tree::draw_ui_folder_tree;
+use crate::folder::fs_tree::in_app_path;
 use crate::folder::fs_tree::single_side_rows;
 use crate::folder::fs_tree::tree_hidden;
 use crate::folder::fs_tree::two_folder_cursor_rows;
@@ -958,6 +960,33 @@ impl DuplicateFilesPane {
         moved
     }
 
+    fn copy_cursor_path(&mut self, egui_ctx: &egui::Context, ctx: &DuplicateFilesPaneCtx) {
+        let Some(view) = ctx.path_diff_view.file_system_1_view.as_ref() else {
+            return;
+        };
+        self.tree_rows(
+            view,
+            ctx.path_filter,
+            *ctx.tree_sort,
+            *ctx.duplicates_filter,
+        );
+        let rows = &self.tree_cache.as_ref().expect("built above").rows;
+        let node_id = self.cursor.rel_path().and_then(|rel_path| {
+            rows.iter()
+                .find(|row| row.rel_path == rel_path)
+                .and_then(|row| row.diff_state.first())
+        });
+        let Some(node_id) = node_id else {
+            log::info!("Copy: no row is selected");
+            return;
+        };
+        let path = view.file_system.path(node_id);
+        match in_app_path((view.file_system.content().clone(), path)) {
+            Ok(path) => clipboard::copy_paths(egui_ctx, &[path]),
+            Err(err) => log::error!("Copy failed: {err}"),
+        }
+    }
+
     /// Groups again when Folder 1 or the filter changed, every `REGROUP_INTERVAL` while
     /// hashing, and once after it, which sees the last hashes.
     fn update_groups(&mut self, ctx: &mut DuplicateFilesPaneCtx) {
@@ -1155,6 +1184,9 @@ impl DuplicateFilesPane {
         self.set_regroup_wake(egui_ctx);
         self.update_groups(ctx);
         self.scroll_to_cursor = self.apply_actions(ctx);
+        if clipboard::copy_requested(egui_ctx, ctx.keyboard_taken) {
+            self.copy_cursor_path(egui_ctx, ctx);
+        }
         if ctx.actions.contains(&FolderAction::Export) {
             self.export(ctx);
         }
@@ -1340,6 +1372,8 @@ impl DuplicateFilesPane {
                     keep_clicked = Some(node_id);
                 }
             };
+            // A click on a name would start a label selection, and Ctrl+C would copy the name.
+            ui.style_mut().interaction.selectable_labels = false;
             draw_ui_folder_tree(
                 ui,
                 FolderTreeCtx {

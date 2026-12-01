@@ -113,6 +113,7 @@ Two folders, or a folder and an empty side, show the folder diff. It is chosen f
     - Size collisions hashed in the background, with progress and Cancel
     - Duplicate groups shown inline in the tree; Flat (☰), Show parent folders (🗀), Duplicates only (🗐) and Hash column (#) toggles, Flat greyed while only the files with a duplicate are listed; a right-click resets a toggle to its default
     - Keep this, next/previous group, then Resolve recycles the non-keepers
+    - Ctrl+C copies the selected row's file or folder as Windows Explorer does, so pasting into an Explorer folder copies it, and also its full path as text for a path bar (text only for a depot or git revision, and on Linux and macOS); the row menu's Copy Path copies the path as text only. A row's text can't be selected for copying here
 * External diff tools (Options > External Diff Tools, on a folder pair)
     - Tools window with presets (zdiff-gui, TortoiseMerge, WinMerge, Beyond Compare, p4merge, VS Code, ...; on Linux and macOS Meld, KDiff3, VS Code, Beyond Compare, p4merge, and FileMerge on macOS), argument templates, rules and a Test button
     - Executables are found next to the app, at the build path or on PATH

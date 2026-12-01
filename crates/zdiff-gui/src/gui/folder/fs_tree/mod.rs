@@ -73,6 +73,7 @@ pub(crate) use cells::{
     RowMenuCtx, apply_cursor_request, left_else_right, open_on_double_click, open_on_key,
     open_picks, paint_pick_outline, picked_file, row_context_menu, row_files,
 };
+pub(crate) use cells::in_app_path;
 use cells::*;
 pub use look::*;
 pub use state::*;
