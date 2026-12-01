@@ -8,7 +8,7 @@ use std::sync::{
 
 use eframe::egui;
 use zcommon::job::Job;
-use zcommon_ui::toggle::{reset_on_right_click, reset_tooltip, toggle_button};
+use zcommon_ui::toggle::{reset_on_right_click, reset_tooltip, toggle_button_with_default};
 use zdiff::{cached_file::CachedFile, lexer::RawToken};
 
 use super::hex::is_same_side;
@@ -75,9 +75,10 @@ pub fn hex_mode_ui(ui: &mut egui::Ui, settings: &mut HexSettings) {
         .on_hover_text("Minimum string length in characters");
     }
     if settings.mode == HexMode::Bytes {
-        toggle_button(
+        toggle_button_with_default(
             ui,
             &mut settings.recognize,
+            HexSettings::default().recognize,
             "Recognize",
             "Mark a BOM or file signature at offset 0 and every CR LF pair; hover a mark for its name",
         );
