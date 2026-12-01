@@ -187,11 +187,17 @@ impl PathDiffPane {
 
             toolbar_group(ui, |ui| {
                 // Like the filter, the app reorders the rows on the next update.
-                toggle_button(
-                    ui,
-                    &mut ctx.tree_sort.flat,
-                    RichText::new("F").strong(),
-                    "Flat: list all entries by depth, then by the sorted column",
+                ui.add_enabled_ui(!ctx.diff_filter.lists_files(), |ui| {
+                    toggle_button(
+                        ui,
+                        &mut ctx.tree_sort.flat,
+                        RichText::new("☰").strong(),
+                        "Flat: list all entries by depth, then by the sorted column, instead of as a tree",
+                    );
+                })
+                .response
+                .on_disabled_hover_text(
+                    "Flat has no effect while parent folders are hidden: only the matching files are listed",
                 );
                 state_filter_button(ui, &mut ctx.diff_filter.states);
                 options_menu_button(ui, "Entry states", |ui| {
@@ -201,10 +207,14 @@ impl PathDiffPane {
                     toggle_button(
                         ui,
                         &mut ctx.diff_filter.show_parents,
-                        RichText::new("P").strong(),
-                        "Show parent folders: off lists only the matching files (needs a state filter other than All)",
+                        RichText::new("🗀").strong(),
+                        "Show parent folders: off lists only the matching files, without folders, so Flat has no effect",
                     );
-                });
+                })
+                .response
+                .on_disabled_hover_text(
+                    "Show parent folders needs a state filter other than All",
+                );
                 toggle_button(
                     ui,
                     ctx.likeness_bar,

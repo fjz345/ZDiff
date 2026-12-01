@@ -1190,20 +1190,28 @@ impl DuplicateFilesPane {
                     egui::RichText::new("D").strong(),
                     "Duplicates only: hide files without a duplicate and folders without one below",
                 );
-                toggle_button(
-                    ui,
-                    &mut ctx.tree_sort.flat,
-                    egui::RichText::new("F").strong(),
-                    "Flat: list all entries by depth, then by the sorted column (shared with the folder view)",
+                ui.add_enabled_ui(!filter.diff_filter().lists_files(), |ui| {
+                    toggle_button(
+                        ui,
+                        &mut ctx.tree_sort.flat,
+                        egui::RichText::new("☰").strong(),
+                        "Flat: list all entries by depth, then by the sorted column, instead of as a tree (shared with the folder view)",
+                    );
+                })
+                .response
+                .on_disabled_hover_text(
+                    "Flat has no effect while parent folders are hidden: only the files with a duplicate are listed",
                 );
                 ui.add_enabled_ui(filter.duplicates_only, |ui| {
                     toggle_button(
                         ui,
                         &mut filter.show_parents,
-                        egui::RichText::new("P").strong(),
-                        "Show parent folders: off lists only the files with a duplicate (needs Duplicates only)",
+                        egui::RichText::new("🗀").strong(),
+                        "Show parent folders: off lists only the files with a duplicate, without folders, so Flat has no effect",
                     );
-                });
+                })
+                .response
+                .on_disabled_hover_text("Show parent folders needs Duplicates only");
                 toggle_button(
                     ui,
                     &mut filter.hash_column,

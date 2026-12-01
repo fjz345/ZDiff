@@ -3520,7 +3520,7 @@ mod tests {
         let (_left, _right, state) = nested_folder_diff(TreeSort::default());
         let mut app = idle_app(state);
 
-        let [before, click, next] = click_frame_and_next(&mut app, "F");
+        let [before, click, next] = click_frame_and_next(&mut app, "☰");
 
         assert!(folder_state(&app).tree_sort.flat);
         assert_ne!(before.steady_texts(), next.steady_texts());
@@ -3553,7 +3553,7 @@ mod tests {
         }
         let mut app = idle_app(state);
 
-        let [before, click, next] = click_frame_and_next(&mut app, "F");
+        let [before, click, next] = click_frame_and_next(&mut app, "☰");
 
         assert!(!folder_state(&app).tree_sort.flat);
         assert_ne!(before.steady_texts(), next.steady_texts());
@@ -3603,7 +3603,7 @@ mod tests {
         let mut app = idle_app(state);
         app.folder.panes.view = ViewChoice::Duplicates;
 
-        let [before, click, next] = click_frame_and_next(&mut app, "F");
+        let [before, click, next] = click_frame_and_next(&mut app, "☰");
 
         assert!(folder_state(&app).tree_sort.flat);
         assert_ne!(before.steady_texts(), next.steady_texts());
