@@ -934,7 +934,7 @@ fn alt_o_switches_both_sides_to_their_headers_and_undo_and_redo_step_through_it(
 }
 
 #[test]
-fn the_toolbar_switch_is_disabled_for_a_pair_checked_without_a_counterpart() {
+fn the_switch_button_is_disabled_for_a_pair_checked_without_a_counterpart() {
     let dir = tempdir().unwrap();
     let files = sources_and_headers(dir.path(), &["a.cpp", "a.h", "b.cpp", "b.h", "c.cpp"]);
     let (ctx, mut app) = loaded_app(&[files[0].clone(), files[4].clone()], |_| {});

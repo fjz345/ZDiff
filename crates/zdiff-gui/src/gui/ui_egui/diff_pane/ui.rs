@@ -105,26 +105,15 @@ impl FileDiffPane {
         let keymap = ctx.keymap;
         let hint = |action: FileAction, text: &str| keymap.with_shortcut(action, text);
         let action_hint = |action: FileAction| hint(action, action.label());
+        let switch_hint = action_hint(FileAction::SwitchHeaderSource);
+        // Without the revert buttons the center column is too narrow for it; Unified has none.
+        let switch_in_header = !folder_pair && unified.is_none() && ctx.revert_buttons;
 
         if let Some(folder) = ctx.folder.as_deref_mut() {
             folder.toolbar_ui(ui, ctx.sides_swapped);
         } else {
             toolbar(ui, |ui| {
                 toolbar_group(ui, |ui| {
-                    let switch_hint = action_hint(FileAction::SwitchHeaderSource);
-                    let switch = egui::Button::new(egui::RichText::new("h/c").monospace().strong())
-                        .min_size(TOGGLE_BUTTON_SIZE);
-                    if ui
-                        .add_enabled(ctx.header_source_refusal.is_none(), switch)
-                        .on_hover_text(&switch_hint)
-                        .on_disabled_hover_text(format!(
-                            "{switch_hint}\n{}",
-                            ctx.header_source_refusal.unwrap_or_default()
-                        ))
-                        .clicked()
-                    {
-                        *ctx.header_source_request = true;
-                    }
                     viewer_override_combo(ui, ctx.viewer_override, ctx.viewer_fallback);
                     if let Some(settings) = ctx.hex_mode.as_deref_mut() {
                         hex_mode_ui(ui, settings);
@@ -286,6 +275,16 @@ impl FileDiffPane {
                     pins_ui(ui, pin_input, ctx.pins, ctx.pins_stale, ctx.dialog_open, ctx.pins_request, ctx.diff_ctx);
                 });
                 toolbar_end(ui, |ui| {
+                    if !switch_in_header
+                        && header_source_button(
+                            ui,
+                            TOGGLE_BUTTON_SIZE,
+                            ctx.header_source_refusal,
+                            &switch_hint,
+                        )
+                    {
+                        *ctx.header_source_request = true;
+                    }
                     if side_viewers.is_none() {
                         likeness_ui(ui, ctx, text_viewer);
                     }
@@ -510,6 +509,7 @@ impl FileDiffPane {
                                 ctx.file_source_label.is_some() || ctx.file_target_label.is_some(),
                             );
                             let meta_lines = pair_meta_lines(ctx.file_metas, shown[1]);
+                            let path_row = std::cell::Cell::new(egui::Rangef::NOTHING);
                             let file_path_bar = |ui: &mut egui::Ui,
                                                  id_salt: &str,
                                                  path: &UniversalPath,
@@ -530,7 +530,7 @@ impl FileDiffPane {
                                     (Some(_), false) => Some(format!("{full_path}\n{reason}")),
                                     (None, false) => Some(reason.to_owned()),
                                 };
-                                let (picked, bar) = ui
+                                let row = ui
                                     .horizontal(|ui| {
                                         let picked = (label.is_none() && !path.is_empty())
                                             .then(|| {
@@ -583,8 +583,9 @@ impl FileDiffPane {
                                             })
                                             .inner;
                                         (picked, bar)
-                                    })
-                                    .inner;
+                                    });
+                                path_row.set(row.response.rect.y_range());
+                                let (picked, bar) = row.inner;
                                 let rect = bar.response.rect;
                                 if label.is_some() && is_valid && ui.rect_contains_pointer(rect) {
                                     bar.response.show_tooltip_text(&full_path);
@@ -648,6 +649,29 @@ impl FileDiffPane {
                                             })
                                             .response
                                             .rect;
+                                    }
+                                    SplitColumn::Center if switch_in_header => {
+                                        // The left column's header is drawn first and set the row.
+                                        let row = egui::Rect::from_x_y_ranges(
+                                            ui.max_rect().x_range(),
+                                            path_row.get(),
+                                        );
+                                        let slot = egui::UiBuilder::new()
+                                            .max_rect(row)
+                                            .layout(egui::Layout::top_down(egui::Align::Center));
+                                        if ui
+                                            .scope_builder(slot, |ui| {
+                                                header_source_button(
+                                                    ui,
+                                                    egui::Vec2::ZERO,
+                                                    ctx.header_source_refusal,
+                                                    &switch_hint,
+                                                )
+                                            })
+                                            .inner
+                                        {
+                                            *ctx.header_source_request = true;
+                                        }
                                     }
                                     SplitColumn::Center => {}
                                     SplitColumn::Right => {

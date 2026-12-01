@@ -101,6 +101,20 @@ pub(super) fn ignore_patterns_btn(
     ui.data_mut(|d| d.insert_temp(open_id, open || keep_open));
 }
 
+pub(super) fn header_source_button(
+    ui: &mut egui::Ui,
+    min_size: Vec2,
+    refusal: Option<&str>,
+    hint: &str,
+) -> bool {
+    let switch =
+        egui::Button::new(egui::RichText::new("h/c").monospace().strong()).min_size(min_size);
+    ui.add_enabled(refusal.is_none(), switch)
+        .on_hover_text(hint)
+        .on_disabled_hover_text(format!("{hint}\n{}", refusal.unwrap_or_default()))
+        .clicked()
+}
+
 const SPACE_GLYPH_SIZE: Vec2 = egui::vec2(10.0, 4.0);
 
 // U+2423 (open box) is in none of egui's default fonts, so it is painted.
