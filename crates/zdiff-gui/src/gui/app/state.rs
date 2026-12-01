@@ -783,7 +783,7 @@ mod tests {
     }
 
     #[test]
-    fn a_save_without_diff_marks_loads_only_the_line_mark() {
+    fn a_save_without_diff_marks_loads_the_line_and_token_marks() {
         let mut json = serde_json::to_value(AppStateCtx::default()).unwrap();
         let options = json["diff_options"].as_object_mut().unwrap();
         for field in ["mark_scopes", "mark_lines", "mark_tokens", "mark_chars"] {
@@ -791,7 +791,17 @@ mod tests {
         }
         let restored: AppStateCtx = serde_json::from_value(json).unwrap();
         assert_eq!(restored.diff_options, DiffBuilderOptions::default());
-        assert!(restored.diff_options.highlight_rows && restored.diff_options.mark_lines);
+        let options = &restored.diff_options;
+        assert!(options.highlight_rows && options.mark_lines && options.mark_tokens);
+    }
+
+    #[test]
+    fn a_saved_token_mark_off_stays_off() {
+        let mut ctx = AppStateCtx::default();
+        ctx.diff_options.mark_tokens = false;
+        let json = serde_json::to_string(&ctx).unwrap();
+        let restored: AppStateCtx = serde_json::from_str(&json).unwrap();
+        assert!(!restored.diff_options.mark_tokens);
     }
 
     #[test]

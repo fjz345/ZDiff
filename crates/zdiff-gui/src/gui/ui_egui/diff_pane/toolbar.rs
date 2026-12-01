@@ -65,13 +65,24 @@ pub(super) fn ignore_patterns_btn(
         })
         .show(|ui| {
             ui.label("One regex per line, matched per line. Ignores tokens a match fully covers.");
-            let picked = presets_menu(
-                ui,
-                "ignore_regex_presets",
-                REGEX_IGNORE_PRESETS,
-                presets,
-                patterns.text(),
-            );
+            let picked = ui
+                .horizontal(|ui| {
+                    let has_text = !patterns.text().is_empty();
+                    if ui
+                        .add_enabled(has_text, egui::Button::new("Clear"))
+                        .clicked()
+                    {
+                        *patterns = IgnorePatterns::default();
+                    }
+                    presets_menu(
+                        ui,
+                        "ignore_regex_presets",
+                        REGEX_IGNORE_PRESETS,
+                        presets,
+                        patterns.text(),
+                    )
+                })
+                .inner;
             if let Some(text) = picked {
                 *patterns = IgnorePatterns::new(text);
             }
@@ -99,6 +110,39 @@ pub(super) fn ignore_patterns_btn(
             }
         });
     ui.data_mut(|d| d.insert_temp(open_id, open || keep_open));
+}
+
+pub(super) fn header_source_button(
+    ui: &mut egui::Ui,
+    min_size: Vec2,
+    refusal: Option<&str>,
+    hint: &str,
+) -> bool {
+    let switch =
+        egui::Button::new(egui::RichText::new("h/c").monospace().strong()).min_size(min_size);
+    ui.add_enabled(refusal.is_none(), switch)
+        .on_hover_text(hint)
+        .on_disabled_hover_text(format!("{hint}\n{}", refusal.unwrap_or_default()))
+        .clicked()
+}
+
+const SPACE_GLYPH_SIZE: Vec2 = egui::vec2(10.0, 4.0);
+
+// U+2423 (open box) is in none of egui's default fonts, so it is painted.
+pub(super) fn space_toggle_button(ui: &mut egui::Ui, value: &mut bool, tooltip: &str) -> bool {
+    let button = egui::Button::new("").selected(*value);
+    let response = ui.add_sized(TOGGLE_BUTTON_SIZE, button).on_hover_text(tooltip);
+    let half = SPACE_GLYPH_SIZE / 2.0;
+    let center = response.rect.center() + egui::vec2(0.0, 2.0);
+    let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)];
+    let points = corners.map(|(x, y)| center + egui::vec2(x * half.x, y * half.y));
+    let stroke = egui::Stroke::new(1.5, ui.visuals().strong_text_color());
+    ui.painter().add(egui::Shape::line(points.to_vec(), stroke));
+    let clicked = response.clicked();
+    if clicked {
+        *value = !*value;
+    }
+    clicked
 }
 
 const MARKER_TAG_MARGIN: Vec2 = egui::vec2(3.0, 1.0);

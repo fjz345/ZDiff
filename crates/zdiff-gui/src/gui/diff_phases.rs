@@ -87,6 +87,7 @@ mod tests {
     fn the_character_mark_falls_back_to_tokens_without_the_character_phase() {
         let options = DiffBuilderOptions {
             mark_lines: false,
+            mark_tokens: false,
             mark_chars: true,
             ..Default::default()
         };
@@ -97,14 +98,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_marks_only_lines() {
+    fn the_default_marks_lines_and_tokens() {
         let marks = Marks::new(&DiffBuilderOptions::default(), true);
         assert_eq!(
             marks,
             Marks {
                 scope: false,
                 line: true,
-                tokens: false,
+                tokens: true,
                 chars: false,
             }
         );

@@ -71,7 +71,7 @@ pub struct DiffBuilderOptions {
     pub mark_scopes: bool,
     #[cfg_attr(feature = "serde", serde(default = "default_true"))]
     pub mark_lines: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[cfg_attr(feature = "serde", serde(default = "default_true"))]
     pub mark_tokens: bool,
     #[cfg_attr(feature = "serde", serde(default))]
     pub mark_chars: bool,
@@ -87,7 +87,7 @@ impl Default for DiffBuilderOptions {
             highlight_rows: true,
             mark_scopes: false,
             mark_lines: true,
-            mark_tokens: false,
+            mark_tokens: true,
             mark_chars: false,
             ghost_rows: true,
             diff_only_with_extra_rows: None,
