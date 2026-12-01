@@ -626,7 +626,7 @@ impl TreeMap {
 
         let mut zoom = None;
         let mut fit = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (i, node) in tree.ancestors(root).into_iter().enumerate() {
                 if i > 0 {
                     ui.weak("›");
@@ -658,6 +658,8 @@ impl TreeMap {
                 ));
             if likeness {
                 likeness_legend(ui);
+            } else {
+                state_legend(ui);
             }
             if !self.view.is_fit() {
                 fit = ui
@@ -751,6 +753,12 @@ impl TreeMap {
                 .and_then(|pos| cell_at(cells, pos))
         };
         let picking = ui.input(|i| i.modifiers.command);
+        if let Some(i) = hovered
+            && !picking
+            && click_zooms(cells[i], root)
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
+        }
         if let Some(i) = cell_under(response.clicked()) {
             let cell = cells[i];
             if picking {
@@ -907,6 +915,14 @@ impl TreeMap {
     }
 }
 
+fn click_zooms(cell: MapCell, root: usize) -> bool {
+    match cell.kind {
+        CellKind::File => false,
+        CellKind::Folder { .. } | CellKind::Closed => true,
+        CellKind::Rest { .. } => cell.node != root,
+    }
+}
+
 fn pick_of(entry: &VisibleRowTwoFolderDiff) -> Pick {
     let side = left_else_right(entry);
     Pick {
@@ -941,6 +957,7 @@ struct Look {
     bg: Color32,
     text: Color32,
     weak: Color32,
+    size: Color32,
     roles: [Color32; CellState::ALL.len()],
     selected: Stroke,
     hovered: Stroke,
@@ -957,6 +974,7 @@ impl Look {
             bg: visuals.extreme_bg_color,
             text: visuals.strong_text_color(),
             weak: visuals.weak_text_color(),
+            size: visuals.strong_text_color().gamma_multiply(0.7),
             roles: CellState::ALL.map(|state| role_color(ui.ctx(), state.role())),
             selected: Stroke::new(2.0, visuals.selection.stroke.color),
             hovered: Stroke::new(1.0, visuals.strong_text_color()),
@@ -1016,7 +1034,7 @@ impl Look {
                     self.text(painter, shown, &name, self.text);
                     if shown.height() >= 2.0 * self.line + 4.0 {
                         let below = shown.with_min_y(shown.min.y + self.line);
-                        self.text(painter, below, &size_text(size), self.weak);
+                        self.text(painter, below, &size_text(size), self.size);
                     }
                 }
             }
@@ -1032,7 +1050,7 @@ impl Look {
                     let name_x = strip.min.x.max(painter.clip_rect().min.x);
                     let after = strip.with_min_x(name_x + width + 6.0);
                     let size = node.sizes[0].max(node.sizes[1]);
-                    self.text(painter, after, &size_text(size), self.weak);
+                    self.text(painter, after, &size_text(size), self.size);
                 }
             }
             CellKind::Rest { count } => {
@@ -1155,6 +1173,31 @@ fn row_ratio(
         LikenessCell::Same => Some(1.0),
         LikenessCell::Known(likeness) => likeness.ratio(),
         LikenessCell::Waiting | LikenessCell::Empty => None,
+    }
+}
+
+fn state_legend(ui: &mut egui::Ui) {
+    const GAP: f32 = 3.0;
+    let bg = ui.visuals().extreme_bg_color;
+    let text_color = ui.visuals().weak_text_color();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let side = ui.text_style_height(&egui::TextStyle::Small);
+    for state in CellState::ALL {
+        if state == CellState::Pending {
+            continue;
+        }
+        let text = format!("{}{}", state.name_prefix(), state.label());
+        let galley = ui.painter().layout_no_wrap(text, font.clone(), text_color);
+        // One widget per entry, so the wrapped row breaks between entries.
+        let size = vec2(side + GAP + galley.size().x, galley.size().y.max(side));
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let swatch = Rect::from_center_size(pos2(rect.left() + side / 2.0, rect.center().y), vec2(side, side));
+        let color = role_color(ui.ctx(), state.role());
+        let painter = ui.painter();
+        painter.rect_filled(swatch, 0.0, bg.lerp_to_gamma(color, state.fill_strength()));
+        painter.rect_stroke(swatch, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+        let text_at = pos2(swatch.right() + GAP, rect.center().y - galley.size().y / 2.0);
+        painter.galley(text_at, galley, text_color);
     }
 }
 
