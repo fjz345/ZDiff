@@ -220,7 +220,7 @@ impl PathDiffPane {
                 toggle_button(
                     ui,
                     &mut ctx.tolerance.enabled,
-                    RichText::new("T").strong(),
+                    RichText::new("≈").strong(),
                     "Tolerance: differing files that pass every enabled criterion count as Similar (≈)",
                 );
                 options_menu_button(ui, "Tolerance criteria", |ui| {
