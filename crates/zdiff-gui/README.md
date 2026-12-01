@@ -34,7 +34,7 @@ GUI for the zdiff and zdiff-folder crates: file diff, folder diff and 3-way merg
         + Ignore whitespace (␣), comments (//), and regex patterns (.*, with presets); ignored regex matches are dimmed
         + Ignore line endings (EOL, Alt+E): CRLF, LF and CR compare equal. EOL and BOM are drawn as bordered tags: they name markers, not text
         + Ignore file markers (BOM, Alt+M): a UTF-8 BOM at the start and the presence of a final line break
-        + Highlight rows that differ (▤): switches the diff marks on/off; its dropdown picks changed scopes, lines, tokens and/or characters
+        + Highlight rows that differ (▤): switches the diff marks on/off; its dropdown picks changed scopes, lines, tokens and/or characters (lines and tokens by default)
         + Diff phases (Options): Scope, Line and Token (both default), Character. Each runs only where the coarser one found a change; with none on, the lines just sit side by side
         + Inline ghost tokens (👻)
         + Diff only (±), with a context row count; greyed out for a file shown alone, which has no changes to keep
