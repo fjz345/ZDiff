@@ -200,34 +200,45 @@ impl FileDiffPane {
                     );
 
                     let mut active = ctx.diff_options.diff_only_with_extra_rows.is_some();
-                    if toggle_button(
-                        ui,
-                        &mut active,
-                        egui::RichText::new("±").strong(),
-                        &hint(FileAction::DiffOnly, "Diff Only"),
-                    ) {
+                    let diff_only_label = egui::RichText::new("±").strong();
+                    let diff_only_hint = hint(FileAction::DiffOnly, "Diff Only");
+                    let applies = diff_only_applies(has_file);
+                    if !applies {
+                        let button = egui::Button::new(diff_only_label)
+                            .selected(active)
+                            .min_size(TOGGLE_BUTTON_SIZE);
+                        ui.add_enabled(false, button).on_disabled_hover_text(format!(
+                            "{diff_only_hint}\nOff for a file shown alone: it has no changes to show"
+                        ));
+                    } else if toggle_button(ui, &mut active, diff_only_label, &diff_only_hint) {
                         ctx.diff_options.diff_only_with_extra_rows =
                             active.then_some(DEFAULT_CONTEXT_ROWS);
                     }
-                    if let Some(diff_rows_num) = &mut ctx.diff_options.diff_only_with_extra_rows {
-                        match stepper(
-                            ui,
-                            *diff_rows_num,
-                            0..=MAX_CONTEXT_ROWS,
-                            |rows| rows.to_string(),
-                            &action_hint(FileAction::FewerContextRows),
-                            &action_hint(FileAction::MoreContextRows),
-                            &format!("Reset to {DEFAULT_CONTEXT_ROWS} context rows"),
-                        ) {
-                            Some(Step::Dec) => *diff_rows_num = diff_rows_num.saturating_sub(1),
-                            Some(Step::Inc) => {
-                                *diff_rows_num = (*diff_rows_num + 1).min(MAX_CONTEXT_ROWS)
+                    ui.add_enabled_ui(applies, |ui| {
+                        if let Some(diff_rows_num) =
+                            &mut ctx.diff_options.diff_only_with_extra_rows
+                        {
+                            match stepper(
+                                ui,
+                                *diff_rows_num,
+                                0..=MAX_CONTEXT_ROWS,
+                                |rows| rows.to_string(),
+                                &action_hint(FileAction::FewerContextRows),
+                                &action_hint(FileAction::MoreContextRows),
+                                &format!("Reset to {DEFAULT_CONTEXT_ROWS} context rows"),
+                            ) {
+                                Some(Step::Dec) => {
+                                    *diff_rows_num = diff_rows_num.saturating_sub(1)
+                                }
+                                Some(Step::Inc) => {
+                                    *diff_rows_num = (*diff_rows_num + 1).min(MAX_CONTEXT_ROWS)
+                                }
+                                Some(Step::Reset) => *diff_rows_num = DEFAULT_CONTEXT_ROWS,
+                                Some(Step::Set(rows)) => *diff_rows_num = rows,
+                                None => {}
                             }
-                            Some(Step::Reset) => *diff_rows_num = DEFAULT_CONTEXT_ROWS,
-                            Some(Step::Set(rows)) => *diff_rows_num = rows,
-                            None => {}
                         }
-                    }
+                    });
                 });
                 ui.separator();
 

@@ -1088,12 +1088,16 @@ impl DiffCtx {
     pub fn request_diff_rows(&mut self) -> Option<&DiffRowsCtx> {
         let file_1 = self.update_diff_rows_input.file_1.clone();
         let file_2 = self.update_diff_rows_input.file_2.clone();
+        let mut diff_options = self.update_diff_rows_input.options.clone();
+        if !diff_only_applies([file_1.is_some(), file_2.is_some()]) {
+            diff_options.diff_only_with_extra_rows = None;
+        }
         let ir_ctx = self.request_diff_ir()?;
         let expected_input = DiffRowsInput {
             file_1,
             file_2,
             diff_ir: ir_ctx.diff_ir.clone(),
-            diff_options: self.update_diff_rows_input.options.clone(),
+            diff_options,
         };
 
         self.poll_diff_rows();
@@ -2147,6 +2151,11 @@ fn token_key<'a>(
         };
         (t.kind, &file.contents.as_bytes()[t.span.clone()])
     }
+}
+
+// A file alone is diffed against itself: with no changes, Diff Only would hide every line.
+pub fn diff_only_applies(has_file: [bool; 2]) -> bool {
+    has_file[0] == has_file[1]
 }
 
 /// Diff-only collapsing. A block collapsed with zero context rows leaves no
@@ -3302,6 +3311,23 @@ mod tests {
                     panic!("expected one collapsed row: {:#?}", ctx.diff_rows);
                 };
                 key
+            }
+
+            #[test]
+            fn a_file_alone_shows_every_line_with_diff_only_on_and_a_pair_still_collapses() {
+                let dir = tempfile::tempdir().unwrap();
+                let pair = gap_pair(dir.path());
+                for context_rows in [0, 2] {
+                    for alone in [(pair.0.clone(), None), (None, pair.1.clone())] {
+                        let (_, ctx) = opened(&diff_only(&alone, context_rows));
+                        let side = if alone.0.is_some() { "left" } else { "right" };
+                        assert_eq!(ctx.diff_rows.len(), 20, "{side} {context_rows}");
+                        assert!(collapsed_rows(&ctx.diff_rows).is_empty());
+                        assert_eq!(ctx.input.options.diff_only_with_extra_rows, Some(context_rows));
+                    }
+                    let (_, ctx) = opened(&diff_only(&pair, context_rows));
+                    assert!(ctx.diff_rows.len() < 20, "{context_rows}");
+                }
             }
 
             #[test]
