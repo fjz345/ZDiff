@@ -354,6 +354,23 @@ pub fn depot_node(content: &DepotContent, path: &Path) -> io::Result<(String, De
     Ok((format!("{}/{rel}", content.depot_folder), revision))
 }
 
+pub fn depot_folder_node(
+    content: &DepotContent,
+    path: &Path,
+) -> io::Result<(String, Option<DepotRev>)> {
+    let rel = rel_under(&content.model_root, path)?;
+    let folder = if rel.is_empty() {
+        content.depot_folder.clone()
+    } else {
+        format!("{}/{rel}", content.depot_folder)
+    };
+    let revision = match UniversalPath::from(content.model_root.as_path()) {
+        UniversalPath::Depot(_, revision) => revision,
+        UniversalPath::Local(_) | UniversalPath::Git(..) => None,
+    };
+    Ok((folder, revision))
+}
+
 pub fn git_node(content: &GitContent, path: &Path) -> io::Result<(PathBuf, GitRev)> {
     let rel = rel_under(&content.model_root, path)?;
     let file = [content.dir.as_str(), rel.as_str()]
@@ -1085,6 +1102,42 @@ mod tests {
             p4.calls(),
             vec![args(&["print", "-q", "//depot/main/a.txt@=1234"])]
         );
+    }
+
+    #[test]
+    fn a_depot_folder_is_its_depot_path_at_the_roots_revision() {
+        for (root, revision, revisions) in [
+            ("//depot/main", None, DepotRevisions::Files(HashMap::new())),
+            (
+                "//depot/main@12",
+                Some(DepotRev::Change(12)),
+                DepotRevisions::Files(HashMap::new()),
+            ),
+            (
+                "//depot/main@=34",
+                Some(DepotRev::Shelf(34)),
+                DepotRevisions::Shelf(34),
+            ),
+        ] {
+            let content = DepotContent {
+                model_root: PathBuf::from(root),
+                ..depot_content(revisions)
+            };
+            let folder = |path: &Path| depot_folder_node(&content, path).unwrap();
+
+            assert_eq!(
+                folder(&content.model_root),
+                ("//depot/main".to_owned(), revision),
+                "{root}"
+            );
+            assert_eq!(
+                folder(&content.model_root.join("src").join("lib")),
+                ("//depot/main/src/lib".to_owned(), revision),
+                "{root}"
+            );
+            let outside = depot_folder_node(&content, Path::new("//depot/other/src")).unwrap_err();
+            assert_eq!(outside.kind(), io::ErrorKind::NotFound, "{root}");
+        }
     }
 
     #[test]

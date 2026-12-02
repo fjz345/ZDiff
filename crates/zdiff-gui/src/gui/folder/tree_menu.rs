@@ -84,7 +84,7 @@ pub enum RowAction {
     SetRoots([PathBuf; 2]),
     SetRoot(Side, PathBuf),
     OpenInExplorer(PathBuf),
-    CopyPath(PathBuf),
+    CopyPath,
 }
 
 pub fn show_row_menu(
@@ -99,11 +99,10 @@ pub fn show_row_menu(
     let mut item = |ui: &mut egui::Ui,
                     item: Item,
                     text: &str,
-                    shortcut: Option<FolderAction>,
+                    shortcut: Option<String>,
                     on_click: &dyn Fn() -> RowAction| {
         let mut button = egui::Button::new(text);
-        let shortcut = shortcut.zip(keys.keymap);
-        if let Some(shortcut) = shortcut.and_then(|(action, keys)| keys.first_shortcut_text(action)) {
+        if let Some(shortcut) = shortcut {
             button = button.shortcut_text(shortcut);
         }
         let response = match item {
@@ -125,11 +124,18 @@ pub fn show_row_menu(
         path.expect("the menu only offers items for sides that exist")
             .to_path_buf()
     };
-    let open_diff_key = keys.opens_diff.then_some(FolderAction::OpenDiff);
+    let key_text = |action| keys.keymap?.first_shortcut_text(action);
+    let open_diff_key = keys
+        .opens_diff
+        .then_some(FolderAction::OpenDiff)
+        .and_then(key_text);
     item(ui, menu.open_diff, "Open Diff", open_diff_key, &|| {
         RowAction::OpenDiff
     });
-    let open_file_key = keys.opens_file.then_some(FolderAction::OpenFile);
+    let open_file_key = keys
+        .opens_file
+        .then_some(FolderAction::OpenFile)
+        .and_then(key_text);
     item(ui, menu.open_file, "Open File", open_file_key, &|| {
         RowAction::OpenFile
     });
@@ -147,22 +153,25 @@ pub fn show_row_menu(
     item(ui, menu.open_in_explorer, FILE_MANAGER.label(), None, &|| {
         RowAction::OpenInExplorer(path(clicked))
     });
-    item(ui, menu.copy_path, "Copy Path", None, &|| {
-        RowAction::CopyPath(path(clicked))
+    let copy_key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::C);
+    let copy_key = Some(ui.ctx().format_shortcut(&copy_key));
+    item(ui, menu.copy_path, "Copy Path", copy_key, &|| {
+        RowAction::CopyPath
     });
     action
 }
 
 pub type RootRequests = [Option<PathBuf>; 2];
 
-pub fn apply_row_action(ctx: &egui::Context, action: RowAction, root_requests: &mut RootRequests) {
+pub fn apply_row_action(action: RowAction, root_requests: &mut RootRequests) {
     match action {
-        RowAction::OpenDiff | RowAction::OpenFile => unreachable!("the row's cell opens it"),
+        RowAction::OpenDiff | RowAction::OpenFile | RowAction::CopyPath => {
+            unreachable!("the row's cell handles it")
+        }
         RowAction::SetRoots(paths) => *root_requests = paths.map(Some),
         RowAction::SetRoot(Side::Folder1, path) => root_requests[0] = Some(path),
         RowAction::SetRoot(Side::Folder2, path) => root_requests[1] = Some(path),
         RowAction::OpenInExplorer(path) => open_in_file_manager(&path),
-        RowAction::CopyPath(path) => ctx.copy_text(path.to_string_lossy().into_owned()),
     }
 }
 

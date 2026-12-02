@@ -48,7 +48,7 @@ use crate::folder::fs_tree::RowsId;
 use crate::folder::fs_tree::TreeMode;
 use crate::folder::fs_tree::VisibleRowTwoFolderDiff;
 use crate::folder::fs_tree::draw_ui_folder_tree;
-use crate::folder::fs_tree::in_app_path;
+use crate::folder::fs_tree::node_copy_path;
 use crate::folder::fs_tree::single_side_rows;
 use crate::folder::fs_tree::tree_hidden;
 use crate::folder::fs_tree::two_folder_cursor_rows;
@@ -980,8 +980,7 @@ impl DuplicateFilesPane {
             log::info!("Copy: no row is selected");
             return;
         };
-        let path = view.file_system.path(node_id);
-        match in_app_path((view.file_system.content().clone(), path)) {
+        match node_copy_path(view, node_id) {
             Ok(path) => clipboard::copy_paths(egui_ctx, &[path]),
             Err(err) => log::error!("Copy failed: {err}"),
         }

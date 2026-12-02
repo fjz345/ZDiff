@@ -945,7 +945,7 @@ impl TreeMap {
             }
         }
         if let Some(action) = menu_choice.action {
-            apply_row_action(ui.ctx(), action, root_requests);
+            apply_row_action(action, root_requests);
         }
         let selected = cursor
             .rel_path()

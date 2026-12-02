@@ -30,6 +30,7 @@ pub fn copy_requested(ctx: &egui::Context, keyboard_taken: bool) -> bool {
     !keyboard_taken
         && ctx.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::Copy)))
         && !ctx.plugin::<LabelSelectionState>().lock().has_selection()
+        && ctx.memory(|memory| memory.top_modal_layer()).is_none()
 }
 
 pub fn copy_paths(ctx: &egui::Context, paths: &[UniversalPath]) {
@@ -45,7 +46,7 @@ pub fn copy_paths(ctx: &egui::Context, paths: &[UniversalPath]) {
     set_clipboard(ctx, payload(&paths));
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn set_clipboard(ctx: &egui::Context, payload: Payload) {
     if let Err(err) = set_windows_clipboard(&payload) {
         log::error!("Copy: {err}; copying the paths as text only");
@@ -53,13 +54,32 @@ fn set_clipboard(ctx: &egui::Context, payload: Payload) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 fn set_clipboard(ctx: &egui::Context, payload: Payload) {
     ctx.copy_text(payload.text);
 }
 
+#[cfg(test)]
+thread_local! {
+    static COPIED: std::cell::RefCell<Vec<Payload>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn set_clipboard(_ctx: &egui::Context, payload: Payload) {
+    COPIED.with_borrow_mut(|copied| copied.push(payload));
+}
+
+#[cfg(test)]
+pub fn take_copied() -> Vec<(String, Vec<PathBuf>)> {
+    COPIED
+        .take()
+        .into_iter()
+        .map(|payload| (payload.text, payload.files))
+        .collect()
+}
+
 // One open for both formats: arboard and egui empty the clipboard on every set.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn set_windows_clipboard(payload: &Payload) -> Result<(), String> {
     use clipboard_win::{Clipboard, options::NoClear, raw};
 
@@ -83,12 +103,39 @@ fn set_windows_clipboard(payload: &Payload) -> Result<(), String> {
 mod tests {
     use std::path::PathBuf;
 
+    use eframe::egui;
     use zdiff::universal_path::{DepotRev, GitRev, UniversalPath};
 
-    use super::{LINE_END, Payload, payload};
+    use super::{LINE_END, Payload, copy_requested, payload};
 
     fn local(path: &str) -> UniversalPath {
         UniversalPath::Local(PathBuf::from(path))
+    }
+
+    fn copy_requested_with(modal_open: bool) -> bool {
+        let ctx = egui::Context::default();
+        let draw_modal = |ctx: &egui::Context| {
+            if modal_open {
+                egui::Modal::new(egui::Id::new("modal")).show(ctx, |ui| ui.label("Sure?"));
+            }
+        };
+        let _ = ctx.run(egui::RawInput::default(), draw_modal);
+        let mut requested = false;
+        let copy = egui::RawInput {
+            events: vec![egui::Event::Copy],
+            ..Default::default()
+        };
+        let _ = ctx.run(copy, |ctx| {
+            requested = copy_requested(ctx, false);
+            draw_modal(ctx);
+        });
+        requested
+    }
+
+    #[test]
+    fn a_copy_is_not_requested_while_a_modal_is_open() {
+        assert!(copy_requested_with(false));
+        assert!(!copy_requested_with(true));
     }
 
     #[test]

@@ -136,6 +136,44 @@ pub(crate) fn in_app_path((content, path): (ContentSource, PathBuf)) -> io::Resu
     }
 }
 
+pub(crate) fn node_copy_path(view: &FileSystemView, id: FsNodeId) -> io::Result<UniversalPath> {
+    let model = &view.file_system;
+    let path = model.path(id);
+    match model.content() {
+        ContentSource::Depot(content) if model.get_node(id).is_some_and(FsNode::is_dir) => {
+            let (folder, revision) = depot_folder_node(content, &path)?;
+            Ok(UniversalPath::Depot(folder, revision))
+        }
+        content => in_app_path((content.clone(), path)),
+    }
+}
+
+pub(crate) fn copy_side(
+    picks: &ComparePicks,
+    views: [Option<&FileSystemView>; 2],
+    entry: &VisibleRowTwoFolderDiff,
+) -> usize {
+    picks
+        .selected_side(row_files(views, entry))
+        .unwrap_or_else(|| left_else_right(entry))
+}
+
+pub(crate) fn copy_row_side(
+    ctx: &egui::Context,
+    views: [Option<&FileSystemView>; 2],
+    entry: &VisibleRowTwoFolderDiff,
+    side: usize,
+) {
+    let ids = [entry.diff_state.first(), entry.diff_state.second()];
+    let (view, id) = views[side]
+        .zip(ids[side])
+        .expect("the copied side has the row's node");
+    match node_copy_path(view, id) {
+        Ok(path) => clipboard::copy_paths(ctx, &[path]),
+        Err(err) => log::error!("Copy failed: {err}"),
+    }
+}
+
 pub(crate) fn picked_file<'a>(
     views: [Option<&'a FileSystemView>; 2],
     pick: &Pick,
@@ -1024,7 +1062,7 @@ pub(crate) fn row_context_menu(
             }
         });
     }
-    // Opened here, not by apply_row_action: the menu's click comes frames later, without the row.
+    // Handled here, not by apply_row_action: the menu's click comes frames later, without the row.
     match chosen.action {
         Some(RowAction::OpenDiff) => {
             chosen.action = None;
@@ -1033,6 +1071,10 @@ pub(crate) fn row_context_menu(
         Some(RowAction::OpenFile) => {
             chosen.action = None;
             *tool_message = open_row_file(views, entry, side, open_file);
+        }
+        Some(RowAction::CopyPath) => {
+            chosen.action = None;
+            copy_row_side(&response.ctx, views, entry, side);
         }
         _ => {}
     }

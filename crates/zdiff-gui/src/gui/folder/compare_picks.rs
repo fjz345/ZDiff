@@ -127,6 +127,14 @@ impl ComparePicks {
         Some([self.source()?, self.target()?])
     }
 
+    pub fn selected_side(&self, row_files: [Option<&str>; 2]) -> Option<usize> {
+        let selected = self
+            .selected
+            .as_ref()
+            .filter(|selected| is_in(selected, row_files))?;
+        Some(side_index(selected.side))
+    }
+
     fn selected_in(&self, row_files: [Option<&str>; 2]) -> Option<Pick> {
         let unpicked = |pick: &Pick| self.outlines().all(|outline| outline != pick);
         if let Some(selected) = self.selected.as_ref()

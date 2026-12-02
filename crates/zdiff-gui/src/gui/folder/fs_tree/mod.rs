@@ -26,7 +26,7 @@ use zdiff_folder::{
     },
     filter::PathFilter,
     fs::{FileSystemModel, FsNode, FsNodeDepth, FsNodeId, TreeIter},
-    vcs_source::{ContentSource, depot_node, git_node},
+    vcs_source::{ContentSource, depot_folder_node, depot_node, git_node},
 };
 
 use zcommon::style::{Rgba8, Role};
@@ -36,6 +36,7 @@ use zcommon_ui::pane::{error_state, loading_state};
 use zcommon_ui::style_window::role_color;
 use zcommon_ui::table::{Rows, Split, SplitColumn, SplitTable};
 
+use crate::clipboard;
 use crate::folder::compare_picks::{
     ComparePicks, Pick, PickClick, PickEdit, PickOpen, PickOpenItem, PickRole, pick_click,
     pick_menu, show_pick_menu, show_pick_open_items,
@@ -74,7 +75,7 @@ pub(crate) use cells::{
     RowMenuCtx, apply_cursor_request, left_else_right, open_on_double_click, open_on_key,
     open_picks, paint_pick_outline, picked_file, row_context_menu, row_files,
 };
-pub(crate) use cells::in_app_path;
+pub(crate) use cells::{copy_row_side, copy_side, node_copy_path};
 use cells::*;
 pub use look::*;
 pub use state::*;

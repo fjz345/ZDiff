@@ -1,10 +1,11 @@
 use crate::folder::fs_tree::{
     ContentWidths, CursorRowsCache, DiffState, EXPANDER_WIDTH, FileSystemView, FolderTotals,
     RowLayout, RowsId, TREE_INDENT, TreeTable, VisibleRowTwoFolderDiff, aggregate_folder_state,
-    apply_blueprint_results, apply_cursor_request, cursor_keys, folder_totals, left_else_right,
-    open_picks, open_row_file, side_width, single_side_rows, tree_hidden, two_folder_cursor_rows,
+    apply_blueprint_results, apply_cursor_request, copy_side, cursor_keys, folder_totals,
+    left_else_right, node_copy_path, open_picks, open_row_file, row_files, side_width,
+    single_side_rows, tree_hidden, two_folder_cursor_rows,
 };
-use crate::folder::compare_picks::{Pick, PickOpen};
+use crate::folder::compare_picks::{ComparePicks, Pick, PickClick, PickOpen};
 use crate::folder::open_file::{FileOpener, OpenFileSettings};
 use crate::folder::revision_open;
 use crate::folder::roots::Side;
@@ -2296,6 +2297,100 @@ fn a_picked_base_source_and_target_ask_for_an_in_app_merge_saved_into_the_target
     assert_eq!(in_git.open_merge, None);
     let error = in_git.error.unwrap();
     assert!(error.contains("must be a file on disk"), "{error}");
+}
+
+#[test]
+fn a_copy_takes_the_selected_files_side_else_folder_1_else_the_only_side() {
+    let (left_dir, right_dir) = two_folder_trees();
+    let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
+    let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
+    let row = |rel_path: &str| rows.iter().find(|row| row.rel_path == rel_path).unwrap();
+    let views = [Some(&left), Some(&right)];
+    let files = |rel_path| row_files(views, row(rel_path));
+    let side = |picks: &ComparePicks, rel_path| copy_side(picks, views, row(rel_path));
+    let mut picks = ComparePicks::default();
+
+    for (rel_path, expected) in [
+        ("b.txt", 0),
+        ("sub", 0),
+        ("left_only.txt", 0),
+        ("right_only.txt", 1),
+    ] {
+        assert_eq!(side(&picks, rel_path), expected, "{rel_path}");
+    }
+
+    picks.aim(Some(files("b.txt")));
+    assert_eq!(side(&picks, "b.txt"), 0);
+
+    picks.click(PickClick::Plain, 1, files("b.txt"));
+    assert_eq!(side(&picks, "b.txt"), 1);
+    assert_eq!(side(&picks, "a.txt"), 0);
+
+    picks.click(PickClick::Plain, 1, files("sub"));
+    assert_eq!(side(&picks, "sub"), 0);
+}
+
+#[test]
+fn a_copied_node_is_its_path_or_revision_path_and_a_depot_folder_its_depot_folder() {
+    let (left_dir, right_dir) = two_folder_trees();
+    let git = ContentSource::Git(GitContent {
+        model_root: left_dir.path().to_path_buf(),
+        repo_root: PathBuf::from("D:/repo"),
+        dir: "src".into(),
+        commit: Some("abc".into()),
+    });
+    let depot = ContentSource::Depot(DepotContent {
+        model_root: right_dir.path().to_path_buf(),
+        depot_folder: "//depot/main".into(),
+        revisions: DepotRevisions::Files([("sub/c.txt".to_string(), 3)].into()),
+    });
+    let disk = load_view(left_dir.path());
+    let git = revision_view(left_dir.path(), git);
+    let depot = revision_view(right_dir.path(), depot);
+    let copied = |view: &FileSystemView, root: &TempDir, rel_path: &str| {
+        let id = find_id_by_rel_path(&view.file_system, root.path(), rel_path);
+        node_copy_path(view, id)
+    };
+    let git_path = |rel_path: &str| {
+        let path = rel_path
+            .split('/')
+            .fold(PathBuf::from("D:/repo").join("src"), |path, name| {
+                path.join(name)
+            });
+        UniversalPath::Git(path, GitRev::Rev("abc".into()))
+    };
+    let depot_path = |path: &str, rev| UniversalPath::Depot(path.into(), rev);
+
+    assert_eq!(
+        copied(&disk, &left_dir, "sub/c.txt").unwrap(),
+        UniversalPath::Local(left_dir.path().join("sub").join("c.txt"))
+    );
+    assert_eq!(
+        copied(&disk, &left_dir, "sub").unwrap(),
+        UniversalPath::Local(left_dir.path().join("sub"))
+    );
+    assert_eq!(
+        copied(&git, &left_dir, "sub/c.txt").unwrap(),
+        git_path("sub/c.txt")
+    );
+    assert_eq!(copied(&git, &left_dir, "sub").unwrap(), git_path("sub"));
+    assert_eq!(
+        copied(&depot, &right_dir, "sub/c.txt").unwrap(),
+        depot_path("//depot/main/sub/c.txt", Some(DepotRev::Rev(3)))
+    );
+    assert_eq!(
+        copied(&depot, &right_dir, "sub/deep").unwrap(),
+        depot_path("//depot/main/sub/deep", None)
+    );
+    assert_eq!(
+        copied(&depot, &right_dir, "").unwrap(),
+        depot_path("//depot/main", None)
+    );
+    let unlisted = copied(&depot, &right_dir, "b.txt").unwrap_err();
+    assert!(
+        unlisted.to_string().contains("b.txt was not listed"),
+        "{unlisted}"
+    );
 }
 
 #[test]

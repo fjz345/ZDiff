@@ -15,13 +15,14 @@ use zdiff_folder::{
     filter::{PathFilter, PatternList},
 };
 
+use crate::clipboard;
 use crate::folder::{
     compare_picks::ComparePicks,
     file_pairs::FilePairs,
     folder_keymap::FolderAction,
     fs_tree::{
         CursorRowsCache, DiffState, FileSystemView, FolderTreeCtx, TreeMode, TreeTable,
-        TwoFolderTable, draw_ui_folder_tree,
+        TwoFolderTable, copy_row_side, copy_side, draw_ui_folder_tree,
     },
     open_file::OpenFileSettings,
     panes::{PathDiffView, ViewChoice, view_switch},
@@ -253,6 +254,32 @@ impl PathDiffPane {
         });
     }
 
+    fn copy_cursor_row(&self, egui_ctx: &egui::Context, ctx: &PathDiffPaneCtx) {
+        let views = [
+            ctx.path_diff_view.file_system_1_view.as_ref(),
+            ctx.path_diff_view.file_system_2_view.as_ref(),
+        ];
+        let rows = ctx
+            .path_diff_view
+            .visible_rows
+            .as_deref()
+            .unwrap_or_default();
+        let entry = self
+            .cursor
+            .rel_path()
+            .and_then(|at| rows.iter().find(|row| row.rel_path == at));
+        let Some(entry) = entry else {
+            log::info!("Copy: no row is selected");
+            return;
+        };
+        copy_row_side(
+            egui_ctx,
+            views,
+            entry,
+            copy_side(ctx.compare_picks, views, entry),
+        );
+    }
+
     pub fn body_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -268,6 +295,9 @@ impl PathDiffPane {
 
         let shown = ctx.path_diff_view.file_system_1_view.is_some()
             || ctx.path_diff_view.file_system_2_view.is_some();
+        if shown && clipboard::copy_requested(ui.ctx(), ctx.keyboard_taken) {
+            self.copy_cursor_row(ui.ctx(), ctx);
+        }
         if self.view == PaneView::Map
             && shown
             && let Some(rows) = ctx.path_diff_view.visible_rows.as_deref()
@@ -296,6 +326,8 @@ impl PathDiffPane {
             return;
         }
 
+        // A click on a name would start a label selection, and Ctrl+C would copy the name.
+        ui.style_mut().interaction.selectable_labels = false;
         // Not inside a ScrollArea: the table scrolls itself, and at fractional DPI an outer
         // area overflows by a subpixel and lays its own bar over the table's.
         draw_ui_folder_tree(

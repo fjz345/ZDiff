@@ -17,6 +17,7 @@ use super::{
     state::{AppState, AppStateCtx},
 };
 use crate::{
+    clipboard,
     folder::{
         roots::Side,
         tree_cursor::TreeCursor,
@@ -1362,6 +1363,10 @@ fn ctrl_enter_opens_the_selected_file_alone_on_its_side_and_back_returns_to_the_
 }
 
 fn right_side_name(ctx: &egui::Context, app: &mut ZApp, name: &str) -> egui::Pos2 {
+    side_names(ctx, app, name)[1]
+}
+
+fn side_names(ctx: &egui::Context, app: &mut ZApp, name: &str) -> [egui::Pos2; 2] {
     let painted = painted_texts(ctx, app, Vec::new());
     let mut positions: Vec<egui::Pos2> = painted
         .into_iter()
@@ -1369,7 +1374,7 @@ fn right_side_name(ctx: &egui::Context, app: &mut ZApp, name: &str) -> egui::Pos
         .map(|(_, pos)| pos)
         .collect();
     positions.sort_by(|a, b| a.x.total_cmp(&b.x));
-    <[egui::Pos2; 2]>::try_from(positions).expect("the name is painted on both sides")[1]
+    <[egui::Pos2; 2]>::try_from(positions).expect("the name is painted on both sides")
 }
 
 fn click_at(
@@ -1442,6 +1447,26 @@ fn the_row_menu_opens_the_clicked_sides_file_or_the_diff() {
 
         assert_eq!(sides(&mut app), expected, "{item}");
     }
+}
+
+#[test]
+fn ctrl_c_copies_the_clicked_sides_file_and_copy_path_the_menus_side() {
+    let dirs = a_txt_pair_dirs();
+    let [left, right] = dirs.each_ref().map(|dir| dir.path().join("a.txt"));
+    let copied = |path: &PathBuf| vec![(path.display().to_string(), vec![path.clone()])];
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let [left_name, right_name] = side_names(&ctx, &mut app, "a.txt");
+
+    click_at(&ctx, &mut app, right_name, egui::PointerButton::Primary, 1);
+    let output = run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]).1;
+
+    assert_eq!(copied_text(&output), None);
+    assert_eq!(clipboard::take_copied(), copied(&right));
+
+    click_at(&ctx, &mut app, left_name, egui::PointerButton::Secondary, 1);
+    click_text(&ctx, &mut app, "Copy Path");
+
+    assert_eq!(clipboard::take_copied(), copied(&left));
 }
 
 fn renamed_pair_dirs() -> [TempDir; 2] {

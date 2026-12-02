@@ -613,7 +613,7 @@ pub fn draw_ui_folder_tree(
     }
 
     if let Some(action) = row_action {
-        apply_row_action(ui.ctx(), action, root_requests);
+        apply_row_action(action, root_requests);
     }
     // The status line was drawn before this pane; show the new message next frame.
     if *tool_message != tool_message_before {
