@@ -1,17 +1,27 @@
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use serde::{Deserialize, Serialize};
+use zcommon::hash::HashService;
 use zcommon::job::Job;
 use zcommon::path::split_path;
 use zcommon_ui::pathbar::{PathBarAction, path_bar};
 use zdiff::universal_path::UniversalPath;
 
 use crate::meta_text::{date_text, size_text};
-use crate::p4::{P4Command, P4Runner, parse_dirs, parse_head_files};
+use crate::p4::{
+    P4Command, P4Runner, depot_folder_of_local, escape_local_path, parse_dirs, parse_head_files,
+};
 
 const MIN_NAME_WIDTH: f32 = 150.0;
+const HASH_WORKERS: usize = 2;
+const HASH_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,6 +29,9 @@ pub struct BrowserColumns {
     pub size: bool,
     pub modified: bool,
     pub created: bool,
+    pub permissions: bool,
+    pub depot_path: bool,
+    pub hash: bool,
 }
 
 impl Default for BrowserColumns {
@@ -27,6 +40,9 @@ impl Default for BrowserColumns {
             size: true,
             modified: true,
             created: false,
+            permissions: false,
+            depot_path: false,
+            hash: false,
         }
     }
 }
@@ -37,6 +53,9 @@ impl BrowserColumns {
             BrowserColumn::Size => &mut self.size,
             BrowserColumn::Modified => &mut self.modified,
             BrowserColumn::Created => &mut self.created,
+            BrowserColumn::Permissions => &mut self.permissions,
+            BrowserColumn::DepotPath => &mut self.depot_path,
+            BrowserColumn::Hash => &mut self.hash,
         }
     }
 }
@@ -46,24 +65,111 @@ enum BrowserColumn {
     Size,
     Modified,
     Created,
+    Permissions,
+    DepotPath,
+    Hash,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DepotPaths<'a> {
+    Listed,
+    Pending,
+    Unmapped,
+    Under(&'a str),
+}
+
+impl DepotPaths<'_> {
+    fn of(self, entry: &BrowserEntry) -> Option<String> {
+        match self {
+            Self::Listed => Some(entry.path.clone()),
+            Self::Pending | Self::Unmapped => None,
+            Self::Under(folder) => Some(format!("{folder}/{}", escape_local_path(&entry.name))),
+        }
+    }
+}
+
+struct ColumnData<'a> {
+    depot_paths: DepotPaths<'a>,
+    hashes: Option<&'a HashService>,
+    hash_requested: bool,
+}
+
+impl ColumnData<'_> {
+    fn hash(&mut self, entry: &BrowserEntry) -> Option<String> {
+        let hashes = self.hashes.filter(|_| !entry.is_dir)?;
+        let hash = hashes.get_hash(&entry.path);
+        if hash.is_none() {
+            self.hash_requested |= hashes.request(&entry.path);
+        }
+        hash.map(|hash| hash.to_string())
+    }
+}
+
+fn mode_text(mode: u32) -> String {
+    let kind = match mode & 0o170000 {
+        0o100000 => '-',
+        0o040000 => 'd',
+        0o120000 => 'l',
+        0o010000 => 'p',
+        0o140000 => 's',
+        0o020000 => 'c',
+        0o060000 => 'b',
+        _ => '?',
+    };
+    let mut text = String::from(kind);
+    for (shift, special_bit, special) in [(6, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')] {
+        let bits = mode >> shift;
+        text.push(if bits & 4 != 0 { 'r' } else { '-' });
+        text.push(if bits & 2 != 0 { 'w' } else { '-' });
+        text.push(match (mode & special_bit != 0, bits & 1 != 0) {
+            (false, true) => 'x',
+            (false, false) => '-',
+            (true, true) => special,
+            (true, false) => special.to_ascii_uppercase(),
+        });
+    }
+    text
 }
 
 impl BrowserColumn {
-    const ALL: [Self; 3] = [Self::Size, Self::Modified, Self::Created];
+    const ALL: [Self; 6] = [
+        Self::Size,
+        Self::Modified,
+        Self::Created,
+        Self::Permissions,
+        Self::DepotPath,
+        Self::Hash,
+    ];
 
     fn header(self) -> &'static str {
         match self {
             Self::Size => "Size",
             Self::Modified => "Date modified",
             Self::Created => "Date created",
+            Self::Permissions => "Permissions",
+            Self::DepotPath => "Depot path",
+            Self::Hash => "Hash",
         }
     }
 
-    fn text(self, entry: &BrowserEntry) -> Option<String> {
+    fn offered(self, depot_paths: DepotPaths) -> bool {
+        let local = depot_paths != DepotPaths::Listed;
+        match self {
+            Self::Size | Self::Modified | Self::Created => true,
+            Self::Permissions => cfg!(unix) && local,
+            Self::DepotPath => depot_paths != DepotPaths::Unmapped,
+            Self::Hash => local,
+        }
+    }
+
+    fn text(self, entry: &BrowserEntry, data: &mut ColumnData) -> Option<String> {
         match self {
             Self::Size => entry.size.map(size_text),
             Self::Modified => entry.modified.and_then(date_text),
             Self::Created => entry.created.and_then(date_text),
+            Self::Permissions => entry.mode.map(mode_text),
+            Self::DepotPath => data.depot_paths.of(entry),
+            Self::Hash => data.hash(entry),
         }
     }
 
@@ -73,8 +179,15 @@ impl BrowserColumn {
             Self::Modified | Self::Created => {
                 date_text(SystemTime::UNIX_EPOCH).unwrap_or_default()
             }
+            Self::Permissions => mode_text(0o100755),
+            Self::DepotPath => "//depot/main/folder/file_name.ext".to_owned(),
+            Self::Hash => "0123456789abcdef".to_owned(),
         };
-        let font = egui::TextStyle::Body.resolve(ui.style());
+        let style = match self {
+            Self::Hash => egui::TextStyle::Monospace,
+            _ => egui::TextStyle::Body,
+        };
+        let font = style.resolve(ui.style());
         ui.fonts_mut(|fonts| {
             [sample, self.header().to_owned()]
                 .map(|text| {
@@ -117,6 +230,7 @@ fn fitting_columns(
 fn entries_table(
     ui: &mut egui::Ui,
     columns: &mut BrowserColumns,
+    data: &mut ColumnData,
     parent_rows: usize,
     entries: &[BrowserEntry],
 ) -> Option<usize> {
@@ -124,9 +238,11 @@ fn entries_table(
         ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
     let spacing = ui.spacing().item_spacing.x;
     let width = ui.available_width() - ui.spacing().scroll.allocated_width();
+    let depot_paths = data.depot_paths;
+    let offered = |column: BrowserColumn| column.offered(depot_paths);
     let candidates: Vec<_> = BrowserColumn::ALL
         .into_iter()
-        .filter(|&column| *columns.shown(column))
+        .filter(|&column| offered(column) && *columns.shown(column))
         .map(|column| (column, column.width(ui)))
         .collect();
     let shown = fitting_columns(width, spacing, candidates);
@@ -158,7 +274,7 @@ fn entries_table(
             }
             let response = header.response();
             let menu = response.context_menu(|ui| {
-                for column in BrowserColumn::ALL {
+                for column in BrowserColumn::ALL.into_iter().filter(|&column| offered(column)) {
                     ui.checkbox(columns.shown(column), column.header());
                 }
             });
@@ -182,8 +298,13 @@ fn entries_table(
                 });
                 for (column, _) in &shown {
                     row.col(|ui| {
-                        if let Some(text) = entry.and_then(|entry| column.text(entry)) {
-                            column.cell(ui, egui::RichText::new(text).weak());
+                        if let Some(text) = entry.and_then(|entry| column.text(entry, data)) {
+                            let label = egui::RichText::new(&text).weak();
+                            if *column == BrowserColumn::Hash {
+                                ui.label(label.monospace()).on_hover_text(text);
+                            } else {
+                                column.cell(ui, label);
+                            }
                         }
                     });
                 }
@@ -203,10 +324,30 @@ pub struct BrowserEntry {
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
     pub created: Option<SystemTime>,
+    pub mode: Option<u32>,
 }
 
 pub trait FolderSource: Send + Sync {
     fn list(&self, folder: &str) -> Result<Vec<BrowserEntry>, String>;
+
+    fn is_depot(&self) -> bool {
+        false
+    }
+
+    fn depot_folder(&self, _folder: &str) -> Option<String> {
+        None
+    }
+}
+
+#[cfg(unix)]
+fn unix_mode(meta: &std::fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.mode())
+}
+
+#[cfg(not(unix))]
+fn unix_mode(_: &std::fs::Metadata) -> Option<u32> {
+    None
 }
 
 pub struct LocalFolder;
@@ -230,9 +371,28 @@ impl FolderSource for LocalFolder {
                 size: meta.as_ref().filter(|_| !is_dir).map(std::fs::Metadata::len),
                 modified: meta.as_ref().and_then(|meta| meta.modified().ok()),
                 created: meta.as_ref().and_then(|meta| meta.created().ok()),
+                mode: meta.as_ref().and_then(unix_mode),
             });
         }
         Ok(entries)
+    }
+}
+
+pub struct WorkspaceFolder;
+
+impl FolderSource for WorkspaceFolder {
+    fn list(&self, folder: &str) -> Result<Vec<BrowserEntry>, String> {
+        LocalFolder.list(folder)
+    }
+
+    fn depot_folder(&self, folder: &str) -> Option<String> {
+        let folder = Path::new(folder);
+        // p4 runs in the folder, so it finds the P4CONFIG file of the workspace it is in.
+        let p4 = P4Command::new(false).for_file(UniversalPath::Local(folder.join("...")));
+        p4.check_server_reachable(Duration::from_secs(1))
+            .and_then(|()| depot_folder_of_local(&p4, folder))
+            .inspect_err(|e| log::debug!("{} has no depot path: {e}", folder.display()))
+            .ok()
     }
 }
 
@@ -242,6 +402,10 @@ impl FolderSource for DepotFolder {
     fn list(&self, folder: &str) -> Result<Vec<BrowserEntry>, String> {
         let p4 = P4Command::new(false).for_file(UniversalPath::Depot(folder.to_owned(), None));
         depot_listing(folder, &p4)
+    }
+
+    fn is_depot(&self) -> bool {
+        true
     }
 }
 
@@ -256,6 +420,7 @@ fn depot_listing(folder: &str, p4: &impl P4Runner) -> Result<Vec<BrowserEntry>, 
         size: None,
         modified,
         created: None,
+        mode: None,
     };
     Ok(dirs
         .into_iter()
@@ -304,16 +469,38 @@ pub struct FolderBrowser {
     source: Arc<dyn FolderSource>,
     listing: Listing,
     job: Job<ListingResult>,
+    depot_job: Job<(String, Option<String>)>,
+    depot_folders: HashMap<String, Option<String>>,
+    hashes: Option<HashService>,
+}
+
+fn drop_in_background(hashes: HashService) {
+    // Dropping joins the workers, which first finish the file they are hashing.
+    std::thread::spawn(move || drop(hashes));
+}
+
+impl Drop for FolderBrowser {
+    fn drop(&mut self) {
+        if let Some(hashes) = self.hashes.take() {
+            drop_in_background(hashes);
+        }
+    }
 }
 
 impl FolderBrowser {
     pub fn open(ctx: &egui::Context, folder: String, source: Arc<dyn FolderSource>) -> Self {
-        let ctx = ctx.clone();
+        let repaint = |ctx: &egui::Context| {
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        };
         let mut browser = Self {
             folder: String::new(),
             source,
             listing: Listing::Loading,
-            job: Job::new(move || ctx.request_repaint()),
+            job: Job::new(repaint(ctx)),
+            depot_job: Job::new(repaint(ctx)),
+            depot_folders: HashMap::new(),
+            hashes: None,
         };
         browser.navigate_to(folder);
         browser
@@ -329,7 +516,23 @@ impl FolderBrowser {
 
     fn navigate_to(&mut self, folder: String) {
         self.load(&folder);
+        self.look_up_depot_folder(&folder);
+        if let Some(hashes) = self.hashes.take() {
+            drop_in_background(hashes);
+        }
         self.folder = folder;
+    }
+
+    fn look_up_depot_folder(&mut self, folder: &str) {
+        self.depot_job.cancel();
+        if self.source.is_depot() || self.depot_folders.contains_key(folder) {
+            return;
+        }
+        let (folder, source) = (folder.to_owned(), self.source.clone());
+        self.depot_job.start(move |job| {
+            let depot_folder = source.depot_folder(&folder);
+            job.send((folder, depot_folder));
+        });
     }
 
     /// A folder is entered; a file is picked.
@@ -342,7 +545,26 @@ impl FolderBrowser {
         }
     }
 
+    fn depot_paths(&self) -> DepotPaths<'_> {
+        if self.source.is_depot() {
+            return DepotPaths::Listed;
+        }
+        match self.depot_folders.get(&self.folder) {
+            None => DepotPaths::Pending,
+            Some(None) => DepotPaths::Unmapped,
+            Some(Some(folder)) => DepotPaths::Under(folder),
+        }
+    }
+
+    fn folder_hashes(&mut self) -> &HashService {
+        self.hashes
+            .get_or_insert_with(|| HashService::new(HASH_WORKERS))
+    }
+
     fn poll(&mut self) {
+        for (folder, depot_folder) in self.depot_job.poll() {
+            self.depot_folders.insert(folder, depot_folder);
+        }
         if !matches!(self.listing, Listing::Loading) {
             return;
         }
@@ -400,6 +622,10 @@ impl FolderBrowser {
             }
         });
         ui.separator();
+        let hashing = columns.hash && BrowserColumn::Hash.offered(self.depot_paths());
+        if hashing {
+            self.folder_hashes();
+        }
         let parent = parent_folder(&self.folder);
         let listed = matches!(self.listing, Listing::Done(Ok(_)));
         if !listed
@@ -419,10 +645,23 @@ impl FolderBrowser {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                 ui.style_mut().interaction.selectable_labels = false;
                 let parent_rows = usize::from(parent.is_some());
-                match entries_table(ui, columns, parent_rows, entries) {
+                let hashes = self.hashes.as_ref().filter(|_| hashing);
+                let mut data = ColumnData {
+                    depot_paths: self.depot_paths(),
+                    hashes,
+                    hash_requested: false,
+                };
+                // Read before the rows: a hash that finishes while they draw still gets a frame.
+                let hashes_busy = hashes.is_some_and(|hashes| {
+                    hashes.count_hash_queue() + hashes.count_active_hashes() > 0
+                });
+                match entries_table(ui, columns, &mut data, parent_rows, entries) {
                     Some(row) if row < parent_rows => target = parent,
                     Some(row) => clicked = Some(entries[row - parent_rows].clone()),
                     None => {}
+                }
+                if hashes_busy || data.hash_requested {
+                    ui.ctx().request_repaint_after(HASH_POLL);
                 }
             }
         }
@@ -461,18 +700,50 @@ impl FolderBrowser {
 mod tests {
     use std::{
         fs,
-        sync::Arc,
-        time::{Duration, SystemTime},
+        sync::{Arc, Mutex, mpsc},
+        time::{Duration, Instant, SystemTime},
     };
 
     use eframe::egui;
+    use zcommon::hash::hash_file_mmap;
     use zdiff::universal_path::UniversalPath;
 
     use super::{
-        BrowserAction, BrowserEntry, FolderBrowser, LocalFolder, depot_listing, listing,
-        parent_folder,
+        BrowserAction, BrowserColumn, BrowserEntry, ColumnData, DepotPaths, FolderBrowser,
+        FolderSource, LocalFolder, depot_listing, listing, mode_text, parent_folder, unix_mode,
     };
     use crate::p4::FakeP4;
+
+    fn until<T>(mut poll: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(value) = poll() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "timed out");
+            std::thread::yield_now();
+        }
+    }
+
+    fn settled_depot_paths(browser: &mut FolderBrowser) -> DepotPaths<'_> {
+        until(|| {
+            browser.poll();
+            (browser.depot_paths() != DepotPaths::Pending).then_some(())
+        });
+        browser.depot_paths()
+    }
+
+    struct InWorkspace(&'static str);
+
+    impl FolderSource for InWorkspace {
+        fn list(&self, folder: &str) -> Result<Vec<BrowserEntry>, String> {
+            LocalFolder.list(folder)
+        }
+
+        fn depot_folder(&self, _folder: &str) -> Option<String> {
+            Some(self.0.to_owned())
+        }
+    }
 
     fn tree() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -495,6 +766,7 @@ mod tests {
             size: (!is_dir).then(|| meta.len()),
             modified: meta.modified().ok(),
             created: meta.created().ok(),
+            mode: unix_mode(&meta),
         }
     }
 
@@ -554,6 +826,7 @@ mod tests {
             size: None,
             modified: None,
             created: None,
+            mode: None,
         }
     }
 
@@ -660,5 +933,159 @@ mod tests {
             browser.activate(&ctx, &file),
             Some(BrowserAction::Pick(file.path.clone()))
         );
+    }
+
+    #[test]
+    fn permissions_read_like_ls() {
+        assert_eq!(mode_text(0o100644), "-rw-r--r--");
+        assert_eq!(mode_text(0o100755), "-rwxr-xr-x");
+        assert_eq!(mode_text(0o040750), "drwxr-x---");
+        assert_eq!(mode_text(0o120777), "lrwxrwxrwx");
+        assert_eq!(mode_text(0o010600), "prw-------");
+        assert_eq!(mode_text(0o140600), "srw-------");
+        assert_eq!(mode_text(0o020620), "crw--w----");
+        assert_eq!(mode_text(0o060660), "brw-rw----");
+        assert_eq!(mode_text(0o000644), "?rw-r--r--");
+        assert_eq!(mode_text(0o104755), "-rwsr-xr-x");
+        assert_eq!(mode_text(0o104644), "-rwSr--r--");
+        assert_eq!(mode_text(0o102711), "-rwx--s--x");
+        assert_eq!(mode_text(0o102644), "-rw-r-Sr--");
+        assert_eq!(mode_text(0o041777), "drwxrwxrwt");
+        assert_eq!(mode_text(0o041776), "drwxrwxrwT");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_local_entry_has_its_unix_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tree();
+        fs::set_permissions(dir.path().join("c.rs"), fs::Permissions::from_mode(0o640)).unwrap();
+        let entries = listing(&LocalFolder, &dir.path().to_string_lossy()).unwrap();
+        let mode = |name: &str| {
+            let entry = entries.iter().find(|entry| entry.name == name).unwrap();
+            mode_text(entry.mode.unwrap())
+        };
+        assert_eq!(mode("c.rs"), "-rw-r-----");
+        assert!(mode("alpha").starts_with('d'), "{}", mode("alpha"));
+    }
+
+    #[test]
+    fn optional_columns_are_offered_by_where_the_folder_is() {
+        use BrowserColumn::*;
+        let offered = |depot_paths: DepotPaths| {
+            BrowserColumn::ALL
+                .into_iter()
+                .filter(|column| column.offered(depot_paths))
+                .collect::<Vec<_>>()
+        };
+        let permissions: &[BrowserColumn] = if cfg!(unix) { &[Permissions] } else { &[] };
+        let local = [&[Size, Modified, Created][..], permissions, &[Hash]].concat();
+        let workspace = [&[Size, Modified, Created][..], permissions, &[DepotPath, Hash]].concat();
+        assert_eq!(offered(DepotPaths::Unmapped), local);
+        assert_eq!(offered(DepotPaths::Under("//depot/main")), workspace);
+        assert_eq!(offered(DepotPaths::Pending), workspace);
+        assert_eq!(
+            offered(DepotPaths::Listed),
+            [Size, Modified, Created, DepotPath]
+        );
+    }
+
+    #[test]
+    fn a_workspace_folder_has_depot_paths_under_its_depot_folder_and_a_depot_folder_its_own() {
+        let dir = tree();
+        let ctx = egui::Context::default();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let mut browser =
+            FolderBrowser::open(&ctx, folder.clone(), Arc::new(InWorkspace("//depot/ws/src")));
+        let depot_paths = settled_depot_paths(&mut browser);
+        assert_eq!(depot_paths, DepotPaths::Under("//depot/ws/src"));
+        let of = |name: &str, is_dir: bool| depot_paths.of(&entry(&dir, name, is_dir));
+        assert_eq!(of("alpha", true).as_deref(), Some("//depot/ws/src/alpha"));
+        assert_eq!(of("c.rs", false).as_deref(), Some("//depot/ws/src/c.rs"));
+        assert_eq!(
+            depot_paths.of(&depot_entry("/ws/src/a@1#2.txt", false)).as_deref(),
+            Some("//depot/ws/src/a%401%232.txt")
+        );
+
+        let mut outside = FolderBrowser::open(&ctx, folder, Arc::new(LocalFolder));
+        assert_eq!(settled_depot_paths(&mut outside), DepotPaths::Unmapped);
+
+        let depot_file = depot_entry("//depot/main/a.txt", false);
+        assert_eq!(
+            DepotPaths::Listed.of(&depot_file).as_deref(),
+            Some("//depot/main/a.txt")
+        );
+    }
+
+    struct SlowWorkspace {
+        release: Mutex<mpsc::Receiver<()>>,
+        returned: Mutex<mpsc::Sender<()>>,
+    }
+
+    impl FolderSource for SlowWorkspace {
+        fn list(&self, _folder: &str) -> Result<Vec<BrowserEntry>, String> {
+            Ok(Vec::new())
+        }
+
+        fn depot_folder(&self, folder: &str) -> Option<String> {
+            if folder == "/slow" {
+                self.release.lock().unwrap().recv().unwrap();
+                self.returned.lock().unwrap().send(()).unwrap();
+            }
+            Some(format!("//depot{folder}"))
+        }
+    }
+
+    #[test]
+    fn a_depot_folder_found_after_leaving_its_folder_is_dropped() {
+        let (release, released) = mpsc::channel();
+        let (returned_tx, returned) = mpsc::channel();
+        let source = SlowWorkspace {
+            release: Mutex::new(released),
+            returned: Mutex::new(returned_tx),
+        };
+        let ctx = egui::Context::default();
+        let mut browser = FolderBrowser::open(&ctx, "/slow".to_owned(), Arc::new(source));
+        browser.navigate(&ctx, "/fast".to_owned());
+        release.send(()).unwrap();
+        returned.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            settled_depot_paths(&mut browser),
+            DepotPaths::Under("//depot/fast")
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        browser.poll();
+        assert!(!browser.depot_folders.contains_key("/slow"));
+    }
+
+    #[test]
+    fn a_shown_file_is_hashed_in_the_background_and_forgotten_on_leaving_its_folder() {
+        let dir = tree();
+        let ctx = egui::Context::default();
+        let mut browser = FolderBrowser::open(
+            &ctx,
+            dir.path().to_string_lossy().into_owned(),
+            Arc::new(LocalFolder),
+        );
+        browser.wait();
+        let file = entry(&dir, "c.rs", false);
+        let hash_of = |browser: &mut FolderBrowser, entry: &BrowserEntry| {
+            let mut data = ColumnData {
+                depot_paths: DepotPaths::Unmapped,
+                hashes: Some(browser.folder_hashes()),
+                hash_requested: false,
+            };
+            (data.hash(entry), data.hash_requested)
+        };
+        assert_eq!(hash_of(&mut browser, &file), (None, true));
+        let hash = until(|| hash_of(&mut browser, &file).0);
+        assert_eq!(hash, hash_file_mmap(&file.path).unwrap().to_string());
+        assert_eq!(
+            hash_of(&mut browser, &entry(&dir, "alpha", true)),
+            (None, false)
+        );
+
+        browser.navigate(&ctx, dir.path().join("alpha").to_string_lossy().into_owned());
+        assert_eq!(browser.folder_hashes().get_hash(&file.path), None);
     }
 }

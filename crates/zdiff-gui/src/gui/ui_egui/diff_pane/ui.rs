@@ -1534,7 +1534,7 @@ impl FileDiffPane {
                         if UniversalPath::from(folder.as_str()).is_depot() {
                             Arc::new(DepotFolder)
                         } else {
-                            Arc::new(LocalFolder)
+                            Arc::new(WorkspaceFolder)
                         };
                     self.browsers[i] = Some(FolderBrowser::open(&egui_ctx, folder, source));
                 }

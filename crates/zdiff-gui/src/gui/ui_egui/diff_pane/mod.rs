@@ -50,7 +50,9 @@ pub use toolbar::REGEX_IGNORE_PRESETS;
 use std::sync::Arc;
 
 use crate::{
-    browser::{BrowserAction, BrowserColumns, DepotFolder, FolderBrowser, FolderSource, LocalFolder},
+    browser::{
+        BrowserAction, BrowserColumns, DepotFolder, FolderBrowser, FolderSource, WorkspaceFolder,
+    },
     clamped_cursor::ClampedCursor,
     diff_ctx::{
         BlockToggle, DiffRows, DiffStageTimes, EXPAND_STEP, FindHit, MinimalDiffCtx, RowBlock,

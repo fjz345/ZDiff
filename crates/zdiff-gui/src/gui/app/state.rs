@@ -711,6 +711,9 @@ mod tests {
             size: true,
             modified: true,
             created: false,
+            permissions: false,
+            depot_path: false,
+            hash: false,
         };
         assert_eq!(AppStateCtx::default().browser_columns, defaults);
 
@@ -718,6 +721,9 @@ mod tests {
             size: false,
             modified: true,
             created: true,
+            permissions: true,
+            depot_path: false,
+            hash: true,
         };
         let ctx = AppStateCtx {
             browser_columns: chosen,
