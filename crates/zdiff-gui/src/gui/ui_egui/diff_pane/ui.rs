@@ -1534,7 +1534,7 @@ impl FileDiffPane {
                         if UniversalPath::from(folder.as_str()).is_depot() {
                             Arc::new(DepotFolder)
                         } else {
-                            Arc::new(LocalFolder)
+                            Arc::new(WorkspaceFolder)
                         };
                     self.browsers[i] = Some(FolderBrowser::open(&egui_ctx, folder, source));
                 }
@@ -1564,7 +1564,7 @@ impl FileDiffPane {
                             let size = (rect.size() - Vec2::splat(8.0)).max(Vec2::ZERO);
                             ui.set_min_size(size);
                             ui.set_max_size(size);
-                            browser.ui(ui)
+                            browser.ui(ui, ctx.browser_columns)
                         })
                         .inner
                 })

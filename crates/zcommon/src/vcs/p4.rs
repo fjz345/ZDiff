@@ -3,7 +3,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{env, str, thread};
 
 use crate::universal_path::UniversalPath;
@@ -322,11 +322,30 @@ pub fn parse_dirs(ztag: &str) -> Vec<String> {
 }
 
 pub fn parse_files_at_head(ztag: &str) -> Vec<String> {
+    parse_head_files(ztag)
+        .into_iter()
+        .map(|file| file.depot_file)
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct P4HeadFile {
+    pub depot_file: String,
+    pub time: Option<SystemTime>,
+}
+
+pub fn parse_head_files(ztag: &str) -> Vec<P4HeadFile> {
     ztag_records(ztag)
         .iter()
         .filter(|record| !is_delete_action(ztag_field(record, "action")))
-        .filter_map(|record| ztag_field(record, "depotFile"))
-        .map(str::to_owned)
+        .filter_map(|record| {
+            Some(P4HeadFile {
+                depot_file: ztag_field(record, "depotFile")?.to_owned(),
+                time: ztag_field(record, "time")
+                    .and_then(|secs| secs.trim().parse().ok())
+                    .map(|secs| UNIX_EPOCH + Duration::from_secs(secs)),
+            })
+        })
         .collect()
 }
 
@@ -1402,6 +1421,35 @@ mod tests {
             "no blank line after the last record"
         );
         assert!(parse_files_at_head("").is_empty());
+    }
+
+    #[test]
+    fn head_files_carry_the_head_revision_time() {
+        let ztag = "... depotFile //depot/main/a.txt\n\
+                    ... rev 4\n\
+                    ... action edit\n\
+                    ... time 1700000000\n\
+                    \n\
+                    ... depotFile //depot/main/gone.txt\n\
+                    ... action delete\n\
+                    ... time 1700000001\n\
+                    \n\
+                    ... depotFile //depot/main/untimed.txt\n\
+                    ... action add\n\
+                    \n";
+        assert_eq!(
+            parse_head_files(ztag),
+            [
+                P4HeadFile {
+                    depot_file: "//depot/main/a.txt".into(),
+                    time: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+                },
+                P4HeadFile {
+                    depot_file: "//depot/main/untimed.txt".into(),
+                    time: None,
+                },
+            ]
+        );
     }
 
     const STREAMS: &str = "... Stream //streams/main\n\
