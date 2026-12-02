@@ -232,6 +232,7 @@ fn fitting_columns(
 struct RowInput {
     clicked: Option<usize>,
     hovered: Option<usize>,
+    menu: Option<usize>,
     copy: Option<usize>,
 }
 
@@ -334,6 +335,7 @@ fn entries_table(
                     }
                 });
                 if menu.is_some() {
+                    input.menu = Some(index);
                     consume_menu_escape(&response.ctx);
                 }
             });
@@ -708,7 +710,7 @@ impl FolderBrowser {
                     None => parent.clone(),
                     Some(i) => Some(entries[i].path.clone()),
                 };
-                hovered = input.hovered.and_then(row_path);
+                hovered = input.menu.or(input.hovered).and_then(row_path);
                 copy = input.copy.and_then(row_path);
                 match input.clicked {
                     Some(row) if row < parent_rows => target = parent,

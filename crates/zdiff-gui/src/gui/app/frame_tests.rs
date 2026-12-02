@@ -2045,6 +2045,12 @@ fn ctrl_c_over_the_folder_browser_copies_the_hovered_entry_and_not_the_hex_selec
     assert!(left_browser(&mut app).is_some());
 
     click_at(&ctx, &mut app, sub, egui::PointerButton::Secondary, 1);
+    let menu_item = painted_at(&ctx, &mut app, "Copy Path");
+    frame_texts(&ctx, &mut app, vec![egui::Event::PointerMoved(menu_item)]);
+    let output = run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]).1;
+    assert_eq!(copied_text(&output), None);
+    assert_eq!(clipboard::take_copied(), copied(&folder));
+
     frame_texts(&ctx, &mut app, key_press(egui::Key::Escape, egui::Modifiers::NONE));
     frame_texts(&ctx, &mut app, Vec::new());
     assert!(!frame_texts(&ctx, &mut app, Vec::new()).contains(&"Copy Path".to_owned()));
