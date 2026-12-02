@@ -154,7 +154,7 @@ pub(crate) fn copy_side(
     entry: &VisibleRowTwoFolderDiff,
 ) -> usize {
     picks
-        .selected_side(row_files(views, entry))
+        .selected_side(row_files(views, entry), row_folders(views, entry))
         .unwrap_or_else(|| left_else_right(entry))
 }
 
@@ -280,15 +280,30 @@ fn open_picked_diff(
     on_row_item_clicked(Some(left_view), Some(right_view), &entry, config)
 }
 
+fn row_paths<'a>(
+    views: [Option<&FileSystemView>; 2],
+    entry: &'a VisibleRowTwoFolderDiff,
+    kind: fn(&FsNode) -> bool,
+) -> [Option<&'a str>; 2] {
+    let ids = [entry.diff_state.first(), entry.diff_state.second()];
+    [0, 1].map(|side| {
+        let is_kind = side_node(views[side], ids[side]).is_some_and(kind);
+        is_kind.then(|| entry.side_rel_path(side))
+    })
+}
+
 pub(crate) fn row_files<'a>(
     views: [Option<&FileSystemView>; 2],
     entry: &'a VisibleRowTwoFolderDiff,
 ) -> [Option<&'a str>; 2] {
-    let ids = [entry.diff_state.first(), entry.diff_state.second()];
-    [0, 1].map(|side| {
-        let is_file = side_node(views[side], ids[side]).is_some_and(FsNode::is_file);
-        is_file.then(|| entry.side_rel_path(side))
-    })
+    row_paths(views, entry, FsNode::is_file)
+}
+
+pub(crate) fn row_folders<'a>(
+    views: [Option<&FileSystemView>; 2],
+    entry: &'a VisibleRowTwoFolderDiff,
+) -> [Option<&'a str>; 2] {
+    row_paths(views, entry, FsNode::is_dir)
 }
 
 pub(crate) fn left_else_right(entry: &VisibleRowTwoFolderDiff) -> usize {

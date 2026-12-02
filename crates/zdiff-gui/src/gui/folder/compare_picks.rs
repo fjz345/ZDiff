@@ -49,6 +49,7 @@ pub struct ComparePicks {
     source: Option<Pick>,
     base: Option<Pick>,
     selected: Option<Pick>,
+    folder: Option<Pick>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,12 +128,21 @@ impl ComparePicks {
         Some([self.source()?, self.target()?])
     }
 
-    pub fn selected_side(&self, row_files: [Option<&str>; 2]) -> Option<usize> {
-        let selected = self
-            .selected
-            .as_ref()
-            .filter(|selected| is_in(selected, row_files))?;
-        Some(side_index(selected.side))
+    pub fn select_folder(&mut self, side: usize, rel_path: &str) {
+        self.folder = Some(Pick {
+            side: SIDES[side],
+            rel_path: rel_path.to_owned(),
+        });
+    }
+
+    pub fn selected_side(
+        &self,
+        row_files: [Option<&str>; 2],
+        row_folders: [Option<&str>; 2],
+    ) -> Option<usize> {
+        let file = self.selected.as_ref().filter(|file| is_in(file, row_files));
+        let folder = self.folder.as_ref().filter(|folder| is_in(folder, row_folders));
+        Some(side_index(file.or(folder)?.side))
     }
 
     fn selected_in(&self, row_files: [Option<&str>; 2]) -> Option<Pick> {
@@ -167,6 +177,7 @@ impl ComparePicks {
                 }
                 self.clear();
                 self.selected = clicked;
+                self.folder = None;
                 true
             }
             PickClick::Ctrl => {

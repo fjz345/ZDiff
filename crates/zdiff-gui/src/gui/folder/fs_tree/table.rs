@@ -579,9 +579,12 @@ pub fn draw_ui_folder_tree(
         let selects = match two_folder.as_mut() {
             Some(two_folder) => {
                 ui.ctx().request_repaint();
-                two_folder
-                    .compare_picks
-                    .click(click, side, row_files(views, entry))
+                let picks = &mut two_folder.compare_picks;
+                let selects = picks.click(click, side, row_files(views, entry));
+                if selects && let Some(folder) = row_folders(views, entry)[side] {
+                    picks.select_folder(side, folder);
+                }
+                selects
             }
             None => true,
         };

@@ -1469,6 +1469,29 @@ fn ctrl_c_copies_the_clicked_sides_file_and_copy_path_the_menus_side() {
     assert_eq!(clipboard::take_copied(), copied(&left));
 }
 
+#[test]
+fn ctrl_c_copies_the_clicked_sides_folder_also_with_its_row_menu_open() {
+    let dirs = a_txt_pair_dirs();
+    let [left, right] = dirs.each_ref().map(|dir| dir.path().join("sub"));
+    for folder in [&left, &right] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let [left_name, right_name] = side_names(&ctx, &mut app, "📁 sub");
+
+    click_at(&ctx, &mut app, right_name, egui::PointerButton::Primary, 1);
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]);
+    assert_eq!(clipboard::take_copied(), copied(&right));
+
+    click_at(&ctx, &mut app, left_name, egui::PointerButton::Secondary, 1);
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]);
+    assert_eq!(clipboard::take_copied(), copied(&left));
+
+    click_at(&ctx, &mut app, right_name, egui::PointerButton::Secondary, 1);
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]);
+    assert_eq!(clipboard::take_copied(), copied(&right));
+}
+
 fn renamed_pair_dirs() -> [TempDir; 2] {
     let dirs = folder_dirs();
     std::fs::write(dirs[0].path().join("renamed_long_name.txt"), "same\n").unwrap();

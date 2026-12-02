@@ -2300,7 +2300,7 @@ fn a_picked_base_source_and_target_ask_for_an_in_app_merge_saved_into_the_target
 }
 
 #[test]
-fn a_copy_takes_the_selected_files_side_else_folder_1_else_the_only_side() {
+fn a_copy_takes_the_selected_files_or_folders_side_else_folder_1_else_the_only_side() {
     let (left_dir, right_dir) = two_folder_trees();
     let (left, right) = (load_view(left_dir.path()), load_view(right_dir.path()));
     let rows = build_counting(&left, &right, &mut PairStates::default(), &Cell::new(0));
@@ -2327,6 +2327,12 @@ fn a_copy_takes_the_selected_files_side_else_folder_1_else_the_only_side() {
     assert_eq!(side(&picks, "a.txt"), 0);
 
     picks.click(PickClick::Plain, 1, files("sub"));
+    assert_eq!(side(&picks, "sub"), 0);
+    picks.select_folder(1, "sub");
+    assert_eq!(side(&picks, "sub"), 1);
+    assert_eq!(side(&picks, "b.txt"), 0);
+
+    picks.click(PickClick::Plain, 1, files("a.txt"));
     assert_eq!(side(&picks, "sub"), 0);
 }
 
