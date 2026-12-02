@@ -1492,6 +1492,33 @@ fn ctrl_c_copies_the_clicked_sides_folder_also_with_its_row_menu_open() {
     assert_eq!(clipboard::take_copied(), copied(&right));
 }
 
+#[test]
+fn ctrl_c_with_a_picked_rows_menu_open_copies_that_row_not_the_target() {
+    let dirs = folder_dirs();
+    for dir in &dirs {
+        std::fs::write(dir.path().join("pink.json"), "p").unwrap();
+        std::fs::write(dir.path().join("yellow.json"), "y").unwrap();
+    }
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let [pink, _] = side_names(&ctx, &mut app, "pink.json");
+    let [yellow, _] = side_names(&ctx, &mut app, "yellow.json");
+    click_at(&ctx, &mut app, pink, egui::PointerButton::Primary, 1);
+    ctrl_click_at(&ctx, &mut app, yellow);
+
+    click_at(&ctx, &mut app, pink, egui::PointerButton::Secondary, 1);
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]);
+    assert_eq!(
+        clipboard::take_copied(),
+        copied(&dirs[0].path().join("pink.json"))
+    );
+
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]);
+    assert_eq!(
+        clipboard::take_copied(),
+        copied(&dirs[0].path().join("yellow.json"))
+    );
+}
+
 fn renamed_pair_dirs() -> [TempDir; 2] {
     let dirs = folder_dirs();
     std::fs::write(dirs[0].path().join("renamed_long_name.txt"), "same\n").unwrap();

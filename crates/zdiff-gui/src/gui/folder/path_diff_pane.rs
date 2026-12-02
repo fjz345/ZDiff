@@ -295,7 +295,10 @@ impl PathDiffPane {
 
         let shown = ctx.path_diff_view.file_system_1_view.is_some()
             || ctx.path_diff_view.file_system_2_view.is_some();
-        if shown && clipboard::copy_requested(ui.ctx(), ctx.keyboard_taken) {
+        if shown
+            && !egui::Popup::is_any_open(ui.ctx())
+            && clipboard::copy_requested(ui.ctx(), ctx.keyboard_taken)
+        {
             self.copy_cursor_row(ui.ctx(), ctx);
         }
         if self.view == PaneView::Map

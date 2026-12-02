@@ -1075,6 +1075,10 @@ pub(crate) fn row_context_menu(
                 Some(PickOpenItem::LeftWithRight) => chosen.action = Some(RowAction::OpenDiff),
                 None => {}
             }
+            if chosen.action.is_none() && clipboard::copy_requested(ui.ctx(), false) {
+                chosen.action = Some(RowAction::CopyPath);
+                ui.close();
+            }
         });
     }
     // Handled here, not by apply_row_action: the menu's click comes frames later, without the row.
