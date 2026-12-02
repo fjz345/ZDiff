@@ -1989,6 +1989,106 @@ fn ctrl_c_after_a_difference_jump_copies_its_left_bytes_as_hex() {
     assert_eq!(copied_text(&output), Some("41 42 43"));
 }
 
+fn left_browser_until_listed(ctx: &egui::Context, app: &mut ZApp, folder: &Path, name: &str) {
+    let folder = folder.to_string_lossy().into_owned();
+    app.state.as_mut().unwrap().ctx_mut().browser_folders[0] = Some(folder);
+    frames_until(ctx, app, "listed the browser's folder", |_, texts| {
+        texts.iter().any(|text| text == name)
+    });
+}
+
+fn browsed_dir() -> (TempDir, PathBuf, PathBuf) {
+    let browsed = tempdir().unwrap();
+    let file = browsed.path().join("listed.txt");
+    let folder = browsed.path().join("sub");
+    std::fs::write(&file, "listed\n").unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    (browsed, file, folder)
+}
+
+fn copied(path: &Path) -> Vec<(String, Vec<PathBuf>)> {
+    vec![(path.display().to_string(), vec![path.to_path_buf()])]
+}
+
+fn left_browser(app: &mut ZApp) -> Option<String> {
+    app.state.as_mut().unwrap().ctx_mut().browser_folders[0].clone()
+}
+
+#[test]
+fn ctrl_c_over_the_folder_browser_copies_the_hovered_entry_and_not_the_hex_selection_behind_it() {
+    let dir = tempdir().unwrap();
+    let source: Vec<u8> = (0..=255).collect();
+    let mut target = source.clone();
+    target[0x41..0x44].fill(0);
+    let paths = write_pair(dir.path(), "bin", &source, &target);
+    let (browsed, file, folder) = browsed_dir();
+    let (ctx, mut app) = loaded_hex_app(&paths);
+    app.state.as_mut().unwrap().ctx_mut().diff_processor.conflict_cursor.set(1);
+    left_browser_until_listed(&ctx, &mut app, browsed.path(), "listed.txt");
+    let listed = painted_at(&ctx, &mut app, "listed.txt");
+
+    frame_texts(&ctx, &mut app, vec![egui::Event::PointerMoved(listed)]);
+    let output = run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]).1;
+    assert_eq!(copied_text(&output), None);
+    assert_eq!(clipboard::take_copied(), copied(&file));
+
+    let right_side = egui::pos2(SCREEN.x * 0.75, SCREEN.y * 0.6);
+    frame_texts(&ctx, &mut app, vec![egui::Event::PointerMoved(right_side)]);
+    let output = run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]).1;
+    assert_eq!(copied_text(&output), Some("41 42 43"));
+    assert_eq!(clipboard::take_copied(), []);
+
+    let sub = painted_at(&ctx, &mut app, "📁 sub");
+    click_at(&ctx, &mut app, sub, egui::PointerButton::Secondary, 1);
+    click_text(&ctx, &mut app, "Copy Path");
+    assert_eq!(clipboard::take_copied(), copied(&folder));
+    assert!(left_browser(&mut app).is_some());
+
+    click_at(&ctx, &mut app, sub, egui::PointerButton::Secondary, 1);
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Escape, egui::Modifiers::NONE));
+    frame_texts(&ctx, &mut app, Vec::new());
+    assert!(!frame_texts(&ctx, &mut app, Vec::new()).contains(&"Copy Path".to_owned()));
+    assert!(left_browser(&mut app).is_some());
+}
+
+#[test]
+fn ctrl_c_in_the_folder_browsers_path_edit_copies_its_text() {
+    let dir = tempdir().unwrap();
+    let paths = write_pair(dir.path(), "txt", b"a\nb\n", b"a\nc\n");
+    let (browsed, _, _) = browsed_dir();
+    let (ctx, mut app) = loaded_app(&paths, |_| {});
+    left_browser_until_listed(&ctx, &mut app, browsed.path(), "listed.txt");
+    let folder_name = browsed.path().file_name().unwrap().to_string_lossy();
+
+    click_text(&ctx, &mut app, &folder_name);
+    frame_texts(&ctx, &mut app, Vec::new());
+    let output = run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]).1;
+
+    let shown = browsed.path().to_string_lossy();
+    assert_eq!(copied_text(&output), Some(&*shown));
+    assert_eq!(clipboard::take_copied(), []);
+}
+
+#[test]
+fn ctrl_c_over_a_folder_browser_on_the_folder_tree_copies_only_the_browsers_entry_or_folder() {
+    let dirs = a_txt_pair_dirs();
+    let (browsed, file, _) = browsed_dir();
+    let (ctx, mut app) = shown_folder_app(&dirs);
+    let right_name = right_side_name(&ctx, &mut app, "a.txt");
+    click_at(&ctx, &mut app, right_name, egui::PointerButton::Primary, 1);
+    left_browser_until_listed(&ctx, &mut app, browsed.path(), "listed.txt");
+    let listed = painted_at(&ctx, &mut app, "listed.txt");
+
+    frame_texts(&ctx, &mut app, vec![egui::Event::PointerMoved(listed)]);
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]);
+    assert_eq!(clipboard::take_copied(), copied(&file));
+
+    let below_rows = listed + egui::vec2(0.0, 300.0);
+    frame_texts(&ctx, &mut app, vec![egui::Event::PointerMoved(below_rows)]);
+    run_frame(&ctx, &mut app, SCREEN.x, vec![egui::Event::Copy]);
+    assert_eq!(clipboard::take_copied(), copied(browsed.path()));
+}
+
 fn left_row_0_byte_pos(ctx: &egui::Context, app: &mut ZApp, byte: usize) -> egui::Pos2 {
     fn row_0_texts(shape: &egui::Shape, texts: &mut Vec<egui::epaint::TextShape>) {
         match shape {

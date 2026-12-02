@@ -4,6 +4,10 @@ impl FileDiffPane {
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut FileDiffPaneCtx) -> egui_tiles::UiResponse {
         // No-op once registered.
         ui.ctx().add_plugin(CopyMarkerPlugin);
+        // Before the viewers and the folder view: Ctrl+C over a browser is not theirs.
+        for browser in self.browsers.iter_mut().flatten() {
+            browser.copy_hovered(ui.ctx());
+        }
         self.occurrences.begin_frame(ui.ctx());
         let mut side_viewers = ctx.side_viewers.take();
 

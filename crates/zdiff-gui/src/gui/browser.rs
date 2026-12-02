@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -14,6 +14,7 @@ use zcommon::path::split_path;
 use zcommon_ui::pathbar::{PathBarAction, path_bar};
 use zdiff::universal_path::UniversalPath;
 
+use crate::clipboard;
 use crate::meta_text::{date_text, size_text};
 use crate::p4::{
     P4Command, P4Runner, depot_folder_of_local, escape_local_path, parse_dirs, parse_head_files,
@@ -227,13 +228,24 @@ fn fitting_columns(
         .collect()
 }
 
+#[derive(Default)]
+struct RowInput {
+    clicked: Option<usize>,
+    hovered: Option<usize>,
+    copy: Option<usize>,
+}
+
+fn consume_menu_escape(ctx: &egui::Context) {
+    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+}
+
 fn entries_table(
     ui: &mut egui::Ui,
     columns: &mut BrowserColumns,
     data: &mut ColumnData,
     parent_rows: usize,
     entries: &[BrowserEntry],
-) -> Option<usize> {
+) -> RowInput {
     let row_height =
         ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
     let spacing = ui.spacing().item_spacing.x;
@@ -263,7 +275,7 @@ fn entries_table(
     for (_, column_width) in &shown {
         table = table.column(Column::exact(*column_width).clip(true));
     }
-    let mut clicked = None;
+    let mut input = RowInput::default();
     table
         .header(row_height, |mut header| {
             header.col(|ui| {
@@ -280,9 +292,7 @@ fn entries_table(
             });
             // The menu closes on Esc without consuming it; the pane would close the browser too.
             if menu.is_some() {
-                response
-                    .ctx
-                    .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                consume_menu_escape(&response.ctx);
             }
         })
         .body(|body| {
@@ -308,12 +318,27 @@ fn entries_table(
                         }
                     });
                 }
-                if row.response().clicked() {
-                    clicked = Some(index);
+                let response = row.response();
+                if response.clicked() {
+                    input.clicked = Some(index);
+                }
+                if response.hovered() {
+                    input.hovered = Some(index);
+                }
+                let menu = response.context_menu(|ui| {
+                    let copy_key = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::C);
+                    let copy_key = ui.ctx().format_shortcut(&copy_key);
+                    let copy_path = egui::Button::new("Copy Path").shortcut_text(copy_key);
+                    if ui.add(copy_path).clicked() {
+                        input.copy = Some(index);
+                    }
+                });
+                if menu.is_some() {
+                    consume_menu_escape(&response.ctx);
                 }
             });
         });
-    clicked
+    input
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -445,6 +470,14 @@ pub fn listing(source: &dyn FolderSource, folder: &str) -> Result<Vec<BrowserEnt
     Ok(entries)
 }
 
+fn copy_path(source: &dyn FolderSource, path: &str) -> UniversalPath {
+    if source.is_depot() {
+        UniversalPath::Depot(path.to_owned(), None)
+    } else {
+        UniversalPath::Local(PathBuf::from(path))
+    }
+}
+
 pub fn parent_folder(folder: &str) -> Option<String> {
     let mut segments = split_path(folder);
     segments.pop()?;
@@ -472,6 +505,7 @@ pub struct FolderBrowser {
     depot_job: Job<(String, Option<String>)>,
     depot_folders: HashMap<String, Option<String>>,
     hashes: Option<HashService>,
+    hovered: Option<String>,
 }
 
 fn drop_in_background(hashes: HashService) {
@@ -501,6 +535,7 @@ impl FolderBrowser {
             depot_job: Job::new(repaint(ctx)),
             depot_folders: HashMap::new(),
             hashes: None,
+            hovered: None,
         };
         browser.navigate_to(folder);
         browser
@@ -521,6 +556,17 @@ impl FolderBrowser {
             drop_in_background(hashes);
         }
         self.folder = folder;
+        self.hovered = None;
+    }
+
+    pub fn copy_hovered(&mut self, ctx: &egui::Context) {
+        let Some(hovered) = self.hovered.take() else {
+            return;
+        };
+        if clipboard::copy_requested(ctx, ctx.wants_keyboard_input()) {
+            clipboard::copy_paths(ctx, &[copy_path(&*self.source, &hovered)]);
+            ctx.input_mut(|i| i.events.retain(|event| !matches!(event, egui::Event::Copy)));
+        }
     }
 
     fn look_up_depot_folder(&mut self, folder: &str) {
@@ -589,6 +635,8 @@ impl FolderBrowser {
         let mut action = None;
         let mut target = None;
         let mut clicked = None;
+        let mut hovered = None;
+        let mut copy = None;
         let segments = split_path(&self.folder);
         ui.horizontal(|ui| {
             let height = ui.spacing().interact_size.y;
@@ -655,7 +703,14 @@ impl FolderBrowser {
                 let hashes_busy = hashes.is_some_and(|hashes| {
                     hashes.count_hash_queue() + hashes.count_active_hashes() > 0
                 });
-                match entries_table(ui, columns, &mut data, parent_rows, entries) {
+                let input = entries_table(ui, columns, &mut data, parent_rows, entries);
+                let row_path = |row: usize| match row.checked_sub(parent_rows) {
+                    None => parent.clone(),
+                    Some(i) => Some(entries[i].path.clone()),
+                };
+                hovered = input.hovered.and_then(row_path);
+                copy = input.copy.and_then(row_path);
+                match input.clicked {
                     Some(row) if row < parent_rows => target = parent,
                     Some(row) => clicked = Some(entries[row - parent_rows].clone()),
                     None => {}
@@ -666,6 +721,10 @@ impl FolderBrowser {
             }
         }
         let ctx = ui.ctx().clone();
+        if let Some(path) = copy {
+            clipboard::copy_paths(&ctx, &[copy_path(&*self.source, &path)]);
+        }
+        self.hovered = hovered.or_else(|| ui.ui_contains_pointer().then(|| self.folder.clone()));
         if let Some(entry) = clicked {
             action = action.or(self.activate(&ctx, &entry));
         }
@@ -709,8 +768,9 @@ mod tests {
     use zdiff::universal_path::UniversalPath;
 
     use super::{
-        BrowserAction, BrowserColumn, BrowserEntry, ColumnData, DepotPaths, FolderBrowser,
-        FolderSource, LocalFolder, depot_listing, listing, mode_text, parent_folder, unix_mode,
+        BrowserAction, BrowserColumn, BrowserEntry, ColumnData, DepotFolder, DepotPaths,
+        FolderBrowser, FolderSource, LocalFolder, WorkspaceFolder, copy_path, depot_listing,
+        listing, mode_text, parent_folder, unix_mode,
     };
     use crate::p4::FakeP4;
 
@@ -888,6 +948,17 @@ mod tests {
         let failing = FakeP4::new(|_: &[&str]| Err("Connect to server failed".to_owned()));
         let error = depot_listing("//depot/main", &failing).unwrap_err();
         assert!(error.contains("Connect to server failed"), "{error}");
+    }
+
+    #[test]
+    fn a_local_or_workspace_entry_copies_as_a_local_path_and_a_depot_entry_as_its_depot_path() {
+        let local = UniversalPath::Local(r"C:\ws\a b.txt".into());
+        assert_eq!(copy_path(&LocalFolder, r"C:\ws\a b.txt"), local);
+        assert_eq!(copy_path(&WorkspaceFolder, r"C:\ws\a b.txt"), local);
+        assert_eq!(
+            copy_path(&DepotFolder, "//depot/main/src"),
+            UniversalPath::Depot("//depot/main/src".into(), None)
+        );
     }
 
     #[test]
