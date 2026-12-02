@@ -123,6 +123,10 @@ impl ComparePicks {
         self.selected.as_ref().filter(|_| self.source.is_some())
     }
 
+    pub fn source_and_target(&self) -> Option<[&Pick; 2]> {
+        Some([self.source()?, self.target()?])
+    }
+
     fn selected_in(&self, row_files: [Option<&str>; 2]) -> Option<Pick> {
         let unpicked = |pick: &Pick| self.outlines().all(|outline| outline != pick);
         if let Some(selected) = self.selected.as_ref()

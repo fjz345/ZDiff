@@ -1469,15 +1469,23 @@ fn frames_until_rows(ctx: &egui::Context, app: &mut ZApp, rows: usize, equal_row
     });
 }
 
+fn pair_source_with_target(ctx: &egui::Context, app: &mut ZApp, source: &str, target: &str) {
+    click_then_ctrl_clicks(ctx, app, &[source, target]);
+    row_menu_item(ctx, app, target, "Pair Source With Target");
+}
+
 #[test]
-fn a_marked_file_paired_from_across_stays_one_row_through_a_diff_and_back_until_unpaired() {
+fn a_source_and_target_paired_from_across_stay_one_row_through_a_diff_and_back_until_unpaired() {
     let dirs = renamed_pair_dirs();
     let (ctx, mut app) = shown_folder_app(&dirs);
     let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
 
-    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Mark for Pairing");
-    row_menu_item(&ctx, &mut app, "b.txt", "Pair With renamed_long_name.txt");
+    pair_source_with_target(&ctx, &mut app, "renamed_long_name.txt", "b.txt");
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
+    assert!(
+        !frame_texts(&ctx, &mut app, Vec::new()).iter().any(|t| t == "Source" || t == "Target"),
+        "the picks outlived the pairing"
+    );
 
     let left_model = |app: &mut ZApp| {
         let view = app.folder.state_mut().file_system_model_1_view.as_ref();
@@ -1508,6 +1516,12 @@ fn a_marked_file_paired_from_across_stays_one_row_through_a_diff_and_back_until_
 
     row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Unpair");
     frames_until_rows(&ctx, &mut app, unpaired_rows, false);
+
+    let pos = painted_at(&ctx, &mut app, "renamed_long_name.txt");
+    click_at(&ctx, &mut app, pos, egui::PointerButton::Secondary, 1);
+    let menu = frame_texts(&ctx, &mut app, Vec::new());
+    assert!(menu.iter().any(|t| t == "Open File"), "{menu:?}");
+    assert!(!menu.iter().any(|t| t.starts_with("Mark") || t.starts_with("Pair")), "{menu:?}");
 }
 
 #[test]
@@ -1516,8 +1530,7 @@ fn a_paired_file_draws_its_find_matches_on_the_left_only() {
     let (ctx, mut app) = shown_folder_app(&dirs);
     let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
 
-    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Mark for Pairing");
-    row_menu_item(&ctx, &mut app, "b.txt", "Pair With renamed_long_name.txt");
+    pair_source_with_target(&ctx, &mut app, "renamed_long_name.txt", "b.txt");
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
 
     frame_texts(&ctx, &mut app, ctrl_f());
@@ -1535,18 +1548,18 @@ fn a_paired_file_draws_its_find_matches_on_the_left_only() {
 }
 
 #[test]
-fn a_marked_file_the_state_filter_hides_still_pairs_from_the_other_side() {
+fn a_source_the_state_filter_hides_still_pairs_from_the_target() {
     let dirs = renamed_pair_dirs();
     let (ctx, mut app) = shown_folder_app(&dirs);
     let unpaired_rows: usize = app.folder.title_counts().parse().unwrap();
 
-    row_menu_item(&ctx, &mut app, "renamed_long_name.txt", "Mark for Pairing");
+    click_then_ctrl_clicks(&ctx, &mut app, &["renamed_long_name.txt", "b.txt"]);
     let filter = &mut app.folder.state_mut().diff_filter;
     filter.states = filter.states.toggled(StateClass::OnlyFirst);
     frames_until(&ctx, &mut app, "hid the left-only files", |_, texts| {
         !texts.iter().any(|t| t == "renamed_long_name.txt")
     });
-    row_menu_item(&ctx, &mut app, "b.txt", "Pair With renamed_long_name.txt");
+    row_menu_item(&ctx, &mut app, "b.txt", "Pair Source With Target");
 
     app.folder.state_mut().diff_filter.states = StateSet::ALL;
     frames_until_rows(&ctx, &mut app, unpaired_rows - 1, true);
@@ -1607,8 +1620,7 @@ fn the_map_row_menu_opens_the_diff_or_the_file_and_pairs_like_the_tree() {
     let (ctx, mut app) = shown_folder_app(&dirs);
     let paired_rows = (app.folder.title_counts().parse::<usize>().unwrap() - 1).to_string();
     show_map(&ctx, &mut app);
-    row_menu_item(&ctx, &mut app, "\u{2212} renamed_long_name.txt", "Mark for Pairing");
-    row_menu_item(&ctx, &mut app, "+ b.txt", "Pair With renamed_long_name.txt");
+    pair_source_with_target(&ctx, &mut app, "\u{2212} renamed_long_name.txt", "+ b.txt");
     frames_until(&ctx, &mut app, "paired the two files", |app, _| {
         app.folder.title_counts() == paired_rows
     });

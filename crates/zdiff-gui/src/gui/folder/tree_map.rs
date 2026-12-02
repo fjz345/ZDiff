@@ -842,7 +842,6 @@ impl TreeMap {
                 open_file,
                 pairing: Some(Pairing {
                     one_sided_files: &one_sided_files,
-                    marked: file_pairs.marked(),
                 }),
                 picks: Some(compare_picks),
                 open_keys,

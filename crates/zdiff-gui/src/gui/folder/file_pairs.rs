@@ -3,6 +3,7 @@ use std::rc::Rc;
 use eframe::egui;
 
 use crate::folder::{
+    compare_picks::{ComparePicks, Pick},
     fs_tree::{DiffState, VisibleRowTwoFolderDiff},
     roots::Side,
 };
@@ -12,7 +13,6 @@ pub type OneSidedFiles = [Vec<String>; 2];
 #[derive(Debug, Default)]
 pub struct FilePairs {
     pairs: Vec<[String; 2]>,
-    marked: Option<(Side, String)>,
     requests: Vec<PairEdit>,
     version: u64,
     one_sided_files: Rc<OneSidedFiles>,
@@ -20,7 +20,6 @@ pub struct FilePairs {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairEdit {
-    Mark(Side, String),
     Pair([String; 2]),
     Unpair(String),
 }
@@ -32,13 +31,6 @@ fn side_index(side: Side) -> usize {
     }
 }
 
-fn other_side(side: Side) -> Side {
-    match side {
-        Side::Folder1 => Side::Folder2,
-        Side::Folder2 => Side::Folder1,
-    }
-}
-
 impl FilePairs {
     pub fn pairs(&self) -> &[[String; 2]] {
         &self.pairs
@@ -46,11 +38,6 @@ impl FilePairs {
 
     pub fn version(&self) -> u64 {
         self.version
-    }
-
-    pub fn marked(&self) -> Option<(Side, &str)> {
-        let (side, rel_path) = self.marked.as_ref()?;
-        Some((*side, rel_path))
     }
 
     pub fn set_one_sided_files(&mut self, rows: &[VisibleRowTwoFolderDiff]) {
@@ -73,7 +60,6 @@ impl FilePairs {
         let mut changed = Vec::new();
         for edit in std::mem::take(&mut self.requests) {
             match edit {
-                PairEdit::Mark(side, rel_path) => self.marked = Some((side, rel_path)),
                 PairEdit::Pair(pair) => {
                     self.pairs.retain(|kept| {
                         let replaced = kept[0] == pair[0] || kept[1] == pair[1];
@@ -82,11 +68,6 @@ impl FilePairs {
                         }
                         !replaced
                     });
-                    if let Some((side, rel_path)) = &self.marked
-                        && *rel_path == pair[side_index(*side)]
-                    {
-                        self.marked = None;
-                    }
                     changed.push(pair[0].clone());
                     self.pairs.push(pair);
                 }
@@ -107,7 +88,6 @@ impl FilePairs {
             self.version += 1;
         }
         self.pairs.clear();
-        self.marked = None;
         self.requests.clear();
     }
 }
@@ -115,13 +95,11 @@ impl FilePairs {
 #[derive(Clone, Copy)]
 pub struct Pairing<'a> {
     pub one_sided_files: &'a OneSidedFiles,
-    pub marked: Option<(Side, &'a str)>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PairMenu {
-    pub mark: bool,
-    pub pair_with_marked: Option<String>,
+    pub pair_picks: Option<[String; 2]>,
     pub unpair: bool,
 }
 
@@ -146,65 +124,55 @@ pub(crate) fn file_name(rel_path: &str) -> &str {
     rel_path.rsplit_once('/').map_or(rel_path, |(_, name)| name)
 }
 
-pub fn pair_menu(entry: &VisibleRowTwoFolderDiff, clicked: Side, pairing: Pairing) -> PairMenu {
+fn picked_pair(picks: &ComparePicks, one_sided_files: &OneSidedFiles) -> Option<[String; 2]> {
+    let [source, target] = picks.source_and_target()?;
+    let one_sided = |pick: &Pick| one_sided_files[side_index(pick.side)].contains(&pick.rel_path);
+    if source.side == target.side || !one_sided(source) || !one_sided(target) {
+        return None;
+    }
+    let mut pair = [source, target].map(|pick| pick.rel_path.clone());
+    if source.side == Side::Folder2 {
+        pair.reverse();
+    }
+    Some(pair)
+}
+
+pub fn pair_menu(
+    entry: &VisibleRowTwoFolderDiff,
+    row_files: [Option<&str>; 2],
+    pairing: Pairing,
+    picks: Option<&ComparePicks>,
+) -> PairMenu {
     if entry.manually_paired_with.is_some() {
         return PairMenu {
             unpair: true,
             ..PairMenu::default()
         };
     }
-    if !alone_on(entry, clicked) {
-        return PairMenu::default();
-    }
-    let other = other_side(clicked);
-    let others = &pairing.one_sided_files[side_index(other)];
-    let pair_with_marked = pairing
-        .marked
-        .filter(|&(side, marked)| side == other && others.iter().any(|rel_path| rel_path == marked))
-        .map(|(_, marked)| marked.to_owned());
     PairMenu {
-        mark: true,
-        pair_with_marked,
+        pair_picks: picks
+            .filter(|picks| picks.row_is_picked(row_files))
+            .and_then(|picks| picked_pair(picks, pairing.one_sided_files)),
         unpair: false,
     }
 }
 
-pub fn show_pair_menu(
-    ui: &mut egui::Ui,
-    menu: &PairMenu,
-    clicked: Side,
-    rel_path: &str,
-) -> Option<PairEdit> {
+pub fn show_pair_menu(ui: &mut egui::Ui, menu: &PairMenu, rel_path: &str) -> Option<PairEdit> {
     if *menu == PairMenu::default() {
         return None;
     }
     ui.separator();
     let mut edit = None;
-    let pair_with = |other: &str| {
-        let mut pair = [other.to_owned(), other.to_owned()];
-        pair[side_index(clicked)] = rel_path.to_owned();
-        PairEdit::Pair(pair)
-    };
     if menu.unpair && ui.button("Unpair").clicked() {
         edit = Some(PairEdit::Unpair(rel_path.to_owned()));
     }
-    if !menu.mark {
-        return edit;
-    }
-    if let Some(marked) = &menu.pair_with_marked
+    if let Some(pair) = &menu.pair_picks
         && ui
-            .button(format!("Pair With {}", file_name(marked)))
-            .on_hover_text(marked)
+            .button("Pair Source With Target")
+            .on_hover_text("Shows and compares them as one row until Unpair")
             .clicked()
     {
-        edit = Some(pair_with(marked));
-    }
-    if ui
-        .button("Mark for Pairing")
-        .on_hover_text("Then right-click a one-sided file on the other side, in any folder")
-        .clicked()
-    {
-        edit = Some(PairEdit::Mark(clicked, rel_path.to_owned()));
+        edit = Some(PairEdit::Pair(pair.clone()));
     }
     edit
 }
@@ -212,6 +180,7 @@ pub fn show_pair_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder::compare_picks::PickClick;
 
     fn row(rel_path: &str, is_dir: bool, diff_state: DiffState) -> VisibleRowTwoFolderDiff {
         VisibleRowTwoFolderDiff {
@@ -234,57 +203,83 @@ mod tests {
         row(rel_path, false, DiffState::OnlyInSecond(1))
     }
 
+    fn find<'a>(rows: &'a [VisibleRowTwoFolderDiff], rel_path: &str) -> &'a VisibleRowTwoFolderDiff {
+        rows.iter().find(|row| row.rel_path == rel_path).unwrap()
+    }
+
+    fn files_of(row: &VisibleRowTwoFolderDiff) -> [Option<&str>; 2] {
+        let path = Some(row.rel_path.as_str());
+        match row.diff_state {
+            DiffState::OnlyInFirst(_) => [path, None],
+            DiffState::OnlyInSecond(_) => [None, path],
+            _ => [path, row.manually_paired_with.as_deref().or(path)],
+        }
+    }
+
+    fn picked(rows: &[VisibleRowTwoFolderDiff], [source, target]: [(Side, &str); 2]) -> ComparePicks {
+        let mut picks = ComparePicks::default();
+        for (click, (side, rel_path)) in [(PickClick::Plain, source), (PickClick::Ctrl, target)] {
+            picks.click(click, side_index(side), files_of(find(rows, rel_path)));
+        }
+        picks
+    }
+
     fn menu_at(
         rows: &[VisibleRowTwoFolderDiff],
         rel_path: &str,
-        clicked: Side,
-        marked: Option<(Side, &str)>,
+        picks: Option<&ComparePicks>,
     ) -> PairMenu {
-        let entry = rows.iter().find(|row| row.rel_path == rel_path).unwrap();
+        let entry = find(rows, rel_path);
         let files = one_sided_files(rows);
         let pairing = Pairing {
             one_sided_files: &files,
-            marked,
         };
-        pair_menu(entry, clicked, pairing)
+        pair_menu(entry, files_of(entry), pairing, picks)
     }
 
     #[test]
-    fn a_one_sided_file_on_either_side_offers_only_mark_for_pairing_while_nothing_is_marked() {
-        let rows = [left("a.txt"), right("b.txt"), right("sub/c.txt")];
-        let mark_only = PairMenu {
-            mark: true,
-            ..PairMenu::default()
-        };
+    fn a_one_sided_source_and_target_on_opposite_sides_offer_their_pair_on_both_picked_rows_only() {
+        let rows = [left("a.txt"), right("deep/b.txt"), right("c.txt")];
+        let pair = Some(["a.txt".to_owned(), "deep/b.txt".to_owned()]);
+        let a = (Side::Folder1, "a.txt");
+        let b = (Side::Folder2, "deep/b.txt");
 
-        assert_eq!(menu_at(&rows, "a.txt", Side::Folder1, None), mark_only);
-        assert_eq!(menu_at(&rows, "sub/c.txt", Side::Folder2, None), mark_only);
+        for [source, target] in [[a, b], [b, a]] {
+            let picks = picked(&rows, [source, target]);
+            for (_, rel_path) in [source, target] {
+                assert_eq!(
+                    menu_at(&rows, rel_path, Some(&picks)).pair_picks,
+                    pair,
+                    "{source:?} {rel_path}"
+                );
+            }
+            assert_eq!(menu_at(&rows, "c.txt", Some(&picks)), PairMenu::default());
+        }
     }
 
     #[test]
-    fn a_file_marked_on_the_other_side_anywhere_is_offered_while_it_is_still_unpaired() {
-        let rows = [left("a.txt"), right("deep/b.txt"), left("deep/c.txt")];
+    fn picks_on_one_side_or_on_a_two_sided_file_or_without_a_target_offer_no_pair() {
+        let rows = [
+            left("a.txt"),
+            left("b.txt"),
+            row("c.txt", false, DiffState::Different(1, 2)),
+            right("d.txt"),
+        ];
+        let one_side = [(Side::Folder1, "a.txt"), (Side::Folder1, "b.txt")];
+        let two_sided_target = [(Side::Folder1, "a.txt"), (Side::Folder2, "c.txt")];
+        let two_sided_source = [(Side::Folder1, "c.txt"), (Side::Folder2, "d.txt")];
 
-        let offered = |rel_path, clicked, marked| {
-            menu_at(&rows, rel_path, clicked, Some(marked)).pair_with_marked
-        };
-
-        assert_eq!(
-            offered("a.txt", Side::Folder1, (Side::Folder2, "deep/b.txt")),
-            Some("deep/b.txt".to_owned())
-        );
-        assert_eq!(
-            offered("deep/b.txt", Side::Folder2, (Side::Folder1, "a.txt")),
-            Some("a.txt".to_owned())
-        );
-        assert_eq!(
-            offered("a.txt", Side::Folder1, (Side::Folder1, "deep/c.txt")),
-            None
-        );
-        assert_eq!(
-            offered("a.txt", Side::Folder1, (Side::Folder2, "gone.txt")),
-            None
-        );
+        for picks in [one_side, two_sided_target, two_sided_source] {
+            let [(_, source), (_, target)] = picks;
+            let picks = picked(&rows, picks);
+            for rel_path in [source, target] {
+                assert_eq!(menu_at(&rows, rel_path, Some(&picks)), PairMenu::default(), "{rel_path}");
+            }
+        }
+        let mut no_target = picked(&rows, [(Side::Folder1, "a.txt"), (Side::Folder2, "d.txt")]);
+        no_target.aim(None);
+        assert_eq!(menu_at(&rows, "a.txt", Some(&no_target)), PairMenu::default());
+        assert_eq!(menu_at(&rows, "a.txt", None), PairMenu::default());
     }
 
     #[test]
@@ -302,13 +297,9 @@ mod tests {
             unpair: true,
             ..PairMenu::default()
         };
-        assert_eq!(menu_at(&rows, "a.txt", Side::Folder1, None), unpair_only);
-        assert_eq!(menu_at(&rows, "a.txt", Side::Folder2, None), unpair_only);
+        assert_eq!(menu_at(&rows, "a.txt", None), unpair_only);
         for rel_path in ["c.txt", "d"] {
-            assert_eq!(
-                menu_at(&rows, rel_path, Side::Folder1, None),
-                PairMenu::default()
-            );
+            assert_eq!(menu_at(&rows, rel_path, None), PairMenu::default());
         }
     }
 
@@ -332,22 +323,5 @@ mod tests {
         pairs.request(PairEdit::Unpair("a".to_owned()));
         assert_eq!(pairs.apply_requests(), ["a"]);
         assert!(pairs.pairs().is_empty());
-    }
-
-    #[test]
-    fn pairing_the_marked_file_clears_the_mark_and_a_mark_alone_changes_no_pair() {
-        let mut pairs = FilePairs::default();
-        pairs.request(PairEdit::Mark(Side::Folder2, "x".to_owned()));
-        assert!(pairs.apply_requests().is_empty());
-        assert_eq!(pairs.version(), 0);
-        assert_eq!(pairs.marked(), Some((Side::Folder2, "x")));
-
-        pairs.request(pair("x", "y"));
-        pairs.apply_requests();
-        assert_eq!(pairs.marked(), Some((Side::Folder2, "x")));
-
-        pairs.request(pair("a", "x"));
-        pairs.apply_requests();
-        assert_eq!(pairs.marked(), None);
     }
 }

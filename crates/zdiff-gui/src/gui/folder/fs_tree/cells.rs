@@ -981,7 +981,8 @@ pub(crate) fn row_context_menu(
         views[side].and_then(|view| open_file.blocked(view.file_system.content()));
     if let Some(mut menu) = row_menu(entries, menu_side, open_file_blocked) {
         response.context_menu(|ui| {
-            let picks_menu = picks.map(|picks| pick_menu(picks, side, row_files(views, entry)));
+            let files = row_files(views, entry);
+            let picks_menu = picks.map(|picks| pick_menu(picks, side, files));
             let picks_open = picks_menu.as_ref().is_some_and(|menu| menu.open.is_some());
             if picks_open {
                 menu.open_diff = Item::Hidden;
@@ -1003,11 +1004,14 @@ pub(crate) fn row_context_menu(
             };
             chosen.action = show_row_menu(ui, &menu, paths, menu_side, keys, |ui| {
                 if let Some(pairing) = pairing {
-                    let pair = pair_menu(entry, menu_side, pairing);
-                    chosen.pair_edit = show_pair_menu(ui, &pair, menu_side, &entry.rel_path);
+                    let pair = pair_menu(entry, files, pairing, picks);
+                    chosen.pair_edit = show_pair_menu(ui, &pair, &entry.rel_path);
                 }
                 if let Some(picks_menu) = &picks_menu {
                     chosen.pick_edit = show_pick_menu(ui, picks_menu);
+                }
+                if matches!(chosen.pair_edit, Some(PairEdit::Pair(_))) {
+                    chosen.pick_edit = Some(PickEdit::Clear);
                 }
                 if let (Some(extra_menu), Some(id)) = (extra_menu, ids[side]) {
                     extra_menu(ui, id);

@@ -280,17 +280,10 @@ pub fn draw_ui_folder_tree(
             ..
         } => (None, Some(pending_deletion), Some(columns), Some(row_menu)),
     };
-    let marked = two_folder
-        .as_ref()
-        .and_then(|t| t.file_pairs.marked())
-        .map(|(side, rel_path)| (side, rel_path.to_owned()));
     let one_sided_files = two_folder.as_ref().map(|t| t.file_pairs.one_sided_files());
-    let pairing = one_sided_files.as_deref().map(|one_sided_files| Pairing {
-        one_sided_files,
-        marked: marked
-            .as_ref()
-            .map(|(side, rel_path)| (*side, rel_path.as_str())),
-    });
+    let pairing = one_sided_files
+        .as_deref()
+        .map(|one_sided_files| Pairing { one_sided_files });
     if let Some(two_folder) = two_folder.as_mut() {
         let views = [file_system_1_view.as_ref(), file_system_2_view.as_ref()];
         let selected = selected_row.map(|i| &visible_rows[drawn_rows[i]]);
