@@ -1590,6 +1590,10 @@ impl FileDiffPane {
                         *ctx.load_file_2_request = right;
                     }
                 }
+                Some(BrowserAction::CompareFolder(folder)) => {
+                    self.browsers[i] = None;
+                    *ctx.compare_folder_request = Some((side, folder));
+                }
                 None => {}
             }
         }

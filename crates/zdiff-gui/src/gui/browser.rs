@@ -234,6 +234,7 @@ struct RowInput {
     hovered: Option<usize>,
     menu: Option<usize>,
     copy: Option<usize>,
+    compare: Option<String>,
 }
 
 fn consume_menu_escape(ctx: &egui::Context) {
@@ -244,9 +245,11 @@ fn entries_table(
     ui: &mut egui::Ui,
     columns: &mut BrowserColumns,
     data: &mut ColumnData,
-    parent_rows: usize,
+    shown_folder: &str,
+    parent: Option<&str>,
     entries: &[BrowserEntry],
 ) -> RowInput {
+    let parent_rows = usize::from(parent.is_some());
     let row_height =
         ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
     let spacing = ui.spacing().item_spacing.x;
@@ -332,6 +335,10 @@ fn entries_table(
                     let copy_path = egui::Button::new("Copy Path").shortcut_text(copy_key);
                     if ui.add(copy_path).clicked() {
                         input.copy = Some(index);
+                    }
+                    let folder = compared_folder(shown_folder, parent, entry);
+                    if compare_folder_item(ui, folder) {
+                        input.compare = Some(folder.to_owned());
                     }
                 });
                 if menu.is_some() {
@@ -480,6 +487,27 @@ fn copy_path(source: &dyn FolderSource, path: &str) -> UniversalPath {
     }
 }
 
+fn compared_folder<'a>(
+    shown: &'a str,
+    parent: Option<&'a str>,
+    entry: Option<&'a BrowserEntry>,
+) -> &'a str {
+    match entry {
+        Some(entry) if entry.is_dir => &entry.path,
+        Some(_) => shown,
+        None => parent.expect("only a folder with a parent has the .. row"),
+    }
+}
+
+fn compare_folder_item(ui: &mut egui::Ui, folder: &str) -> bool {
+    let name = split_path(folder)
+        .pop()
+        .map_or_else(|| folder.to_owned(), |segment| segment.name);
+    ui.button(format!("{COMPARE_FOLDER} \"{name}\""))
+        .on_hover_text(folder)
+        .clicked()
+}
+
 pub fn parent_folder(folder: &str) -> Option<String> {
     let mut segments = split_path(folder);
     segments.pop()?;
@@ -489,8 +517,11 @@ pub fn parent_folder(folder: &str) -> Option<String> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum BrowserAction {
     Pick(String),
+    CompareFolder(UniversalPath),
     Close,
 }
+
+const COMPARE_FOLDER: &str = "Compare Folder";
 
 type ListingResult = Result<Vec<BrowserEntry>, String>;
 
@@ -639,39 +670,55 @@ impl FolderBrowser {
         let mut clicked = None;
         let mut hovered = None;
         let mut copy = None;
+        let mut compare = None;
         let segments = split_path(&self.folder);
         ui.horizontal(|ui| {
             let height = ui.spacing().interact_size.y;
-            let bar_width = ui.available_width() - height - ui.spacing().item_spacing.x;
-            let bar = ui
-                .allocate_ui(egui::vec2(bar_width, height), |ui| {
-                    path_bar(
-                        ui,
-                        "folder_browser_path_bar",
-                        &segments,
-                        0,
-                        |i| i + 1 < segments.len(),
-                        None,
-                        false,
-                    )
-                })
-                .inner;
-            match bar {
-                Some(PathBarAction::Segment(i)) => target = Some(segments[i].path.clone()),
-                Some(PathBarAction::Commit(text)) => {
-                    target = Some(text.trim().trim_matches('"').to_owned())
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_sized([height, height], egui::Button::new("✖"))
+                    .on_hover_text("Close (Esc)")
+                    .clicked()
+                {
+                    action = Some(BrowserAction::Close);
                 }
-                None => {}
-            }
-            if ui
-                .add_sized([height, height], egui::Button::new("✖"))
-                .on_hover_text("Close (Esc)")
-                .clicked()
-            {
-                action = Some(BrowserAction::Close);
-            }
+                let hint = format!("Show a folder diff with {} on this side", self.folder);
+                if ui.button(COMPARE_FOLDER).on_hover_text(hint).clicked() {
+                    compare = Some(self.folder.clone());
+                }
+                let bar = path_bar(
+                    ui,
+                    "folder_browser_path_bar",
+                    &segments,
+                    0,
+                    |i| i + 1 < segments.len(),
+                    None,
+                    false,
+                );
+                match bar {
+                    Some(PathBarAction::Segment(i)) => target = Some(segments[i].path.clone()),
+                    Some(PathBarAction::Commit(text)) => {
+                        target = Some(text.trim().trim_matches('"').to_owned())
+                    }
+                    None => {}
+                }
+            });
         });
         ui.separator();
+        // First, so the rows drawn over it take their own clicks.
+        let background = ui.interact(
+            ui.available_rect_before_wrap(),
+            ui.id().with("folder_browser_background"),
+            egui::Sense::click(),
+        );
+        let menu = background.context_menu(|ui| {
+            if compare_folder_item(ui, &self.folder) {
+                compare = Some(self.folder.clone());
+            }
+        });
+        if menu.is_some() {
+            consume_menu_escape(ui.ctx());
+        }
         let hashing = columns.hash && BrowserColumn::Hash.offered(self.depot_paths());
         if hashing {
             self.folder_hashes();
@@ -705,13 +752,21 @@ impl FolderBrowser {
                 let hashes_busy = hashes.is_some_and(|hashes| {
                     hashes.count_hash_queue() + hashes.count_active_hashes() > 0
                 });
-                let input = entries_table(ui, columns, &mut data, parent_rows, entries);
+                let input = entries_table(
+                    ui,
+                    columns,
+                    &mut data,
+                    &self.folder,
+                    parent.as_deref(),
+                    entries,
+                );
                 let row_path = |row: usize| match row.checked_sub(parent_rows) {
                     None => parent.clone(),
                     Some(i) => Some(entries[i].path.clone()),
                 };
                 hovered = input.menu.or(input.hovered).and_then(row_path);
                 copy = input.copy.and_then(row_path);
+                compare = compare.or(input.compare);
                 match input.clicked {
                     Some(row) if row < parent_rows => target = parent,
                     Some(row) => clicked = Some(entries[row - parent_rows].clone()),
@@ -725,6 +780,12 @@ impl FolderBrowser {
         let ctx = ui.ctx().clone();
         if let Some(path) = copy {
             clipboard::copy_paths(&ctx, &[copy_path(&*self.source, &path)]);
+        }
+        if let Some(folder) = compare {
+            action = action.or(Some(BrowserAction::CompareFolder(copy_path(
+                &*self.source,
+                &folder,
+            ))));
         }
         self.hovered = hovered.or_else(|| ui.ui_contains_pointer().then(|| self.folder.clone()));
         if let Some(entry) = clicked {
@@ -771,8 +832,8 @@ mod tests {
 
     use super::{
         BrowserAction, BrowserColumn, BrowserEntry, ColumnData, DepotFolder, DepotPaths,
-        FolderBrowser, FolderSource, LocalFolder, WorkspaceFolder, copy_path, depot_listing,
-        listing, mode_text, parent_folder, unix_mode,
+        FolderBrowser, FolderSource, LocalFolder, WorkspaceFolder, compared_folder, copy_path,
+        depot_listing, listing, mode_text, parent_folder, unix_mode,
     };
     use crate::p4::FakeP4;
 
@@ -1006,6 +1067,19 @@ mod tests {
             browser.activate(&ctx, &file),
             Some(BrowserAction::Pick(file.path.clone()))
         );
+    }
+
+    #[test]
+    fn a_row_menu_compares_a_folder_row_a_file_rows_shown_folder_or_the_parent() {
+        let dir = tree();
+        let shown = dir.path().to_string_lossy().into_owned();
+        let parent = parent_folder(&shown);
+        let parent = parent.as_deref();
+        let folder = entry(&dir, "alpha", true);
+        let file = entry(&dir, "c.rs", false);
+        assert_eq!(compared_folder(&shown, parent, Some(&folder)), folder.path);
+        assert_eq!(compared_folder(&shown, parent, Some(&file)), shown);
+        assert_eq!(compared_folder(&shown, parent, None), parent.unwrap());
     }
 
     #[test]

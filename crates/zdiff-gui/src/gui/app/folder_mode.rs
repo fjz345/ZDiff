@@ -1,10 +1,14 @@
+use std::{collections::HashSet, path::Path};
+
 use eframe::egui;
-use zdiff::universal_path::UniversalPath;
+use zdiff::universal_path::{DepotRev, UniversalPath};
 
 use super::{ZApp, state::AppStateCtx};
 use crate::{
-    file::FileProcessor,
+    browser::parent_folder,
+    file::{FileProcessor, SideKind},
     folder::view::root_of_side,
+    ui_egui::active_side::ActiveSide,
     viewer::{folder_pair, folder_side_errors},
 };
 
@@ -47,6 +51,49 @@ impl AppStateCtx {
             self.known_folders.extend(shown);
         }
         folders
+    }
+}
+
+pub(super) fn compare_folder(
+    file_1: &mut FileProcessor,
+    file_2: &mut FileProcessor,
+    known_folders: &mut HashSet<String>,
+    side: ActiveSide,
+    folder: UniversalPath,
+) {
+    let (this, other) = match side {
+        ActiveSide::Left => (file_1, file_2),
+        ActiveSide::Right => (file_2, file_1),
+    };
+    let other_path = other.get_full_path();
+    let folderish =
+        other.kind() == SideKind::Folder || known_folders.contains(&folder_key(&other_path));
+    let partner = folder_partner(&other_path, folderish, other.label().is_some());
+    if partner != other_path {
+        other.restore_path(partner.clone(), None);
+    }
+    this.restore_path(folder.clone(), None);
+    let sides = [folder, partner]
+        .into_iter()
+        .filter(|side| !side.is_empty());
+    known_folders.extend(sides.map(|side| folder_key(&side)));
+}
+
+fn folder_partner(other: &UniversalPath, folderish: bool, labelled: bool) -> UniversalPath {
+    if folderish || other.is_empty() {
+        return other.clone();
+    }
+    if labelled {
+        return UniversalPath::default();
+    }
+    let parent = |file: &Path| file.parent().map(Path::to_path_buf).unwrap_or_default();
+    match other {
+        UniversalPath::Local(file) => UniversalPath::Local(parent(file)),
+        UniversalPath::Git(file, rev) => UniversalPath::Git(parent(file), rev.clone()),
+        UniversalPath::Depot(file, rev) => UniversalPath::Depot(
+            parent_folder(file).unwrap_or_default(),
+            rev.filter(|rev| !matches!(rev, DepotRev::Rev(_))),
+        ),
     }
 }
 
@@ -118,5 +165,104 @@ impl ZApp {
         app.folder = folder;
         app.state = Some(AppState::Idle(state));
         app
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use zdiff::universal_path::UniversalPath;
+
+    use super::{AppStateCtx, compare_folder};
+    use crate::ui_egui::active_side::ActiveSide;
+
+    fn with_sides(left: &str, right: &str) -> AppStateCtx {
+        let mut state = AppStateCtx::default();
+        state.file_1.restore_path(UniversalPath::new(left), None);
+        state.file_2.restore_path(UniversalPath::new(right), None);
+        state
+    }
+
+    fn sides(state: &mut AppStateCtx) -> [String; 2] {
+        [state.file_1.get_full_path(), state.file_2.get_full_path()].map(|side| side.to_string())
+    }
+
+    fn compare(state: &mut AppStateCtx, side: ActiveSide, folder: UniversalPath) {
+        let AppStateCtx {
+            file_1,
+            file_2,
+            known_folders,
+            ..
+        } = state;
+        compare_folder(file_1, file_2, known_folders, side, folder);
+    }
+
+    #[test]
+    fn a_compared_folder_pairs_with_the_folder_of_the_other_sides_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        for (folder, file) in [(&old, "a.rs"), (&new, "b.rs")] {
+            fs::create_dir(folder).unwrap();
+            fs::write(folder.join(file), "x").unwrap();
+        }
+        let mut state = AppStateCtx::default();
+        state.file_1.restore_path(old.join("a.rs").into(), None);
+        state.file_2.restore_path(new.join("b.rs").into(), None);
+
+        compare(&mut state, ActiveSide::Left, old.clone().into());
+
+        assert_eq!(
+            [state.file_1.get_full_path(), state.file_2.get_full_path()],
+            [old.into(), new.into()]
+        );
+        assert!(state.resolve_folder_pair(false));
+    }
+
+    #[test]
+    fn the_other_sides_depot_or_git_file_becomes_its_folder_at_the_same_change() {
+        let mut state = with_sides("//depot/main/a.rs#3", "//depot/dev/b.rs#2");
+        compare(
+            &mut state,
+            ActiveSide::Right,
+            UniversalPath::new("//depot/dev/src"),
+        );
+        assert_eq!(sides(&mut state), ["//depot/main", "//depot/dev/src"]);
+        assert!(state.resolve_folder_pair(false));
+
+        let mut state = with_sides("//depot/main/a.rs@1234", r"C:\ws\b.rs");
+        compare(&mut state, ActiveSide::Right, UniversalPath::new(r"C:\ws"));
+        assert_eq!(sides(&mut state), ["//depot/main@1234", r"C:\ws"]);
+
+        let src = std::path::Path::new("ws").join("src");
+        let git = |path: &std::path::Path| format!("{}@git:origin/main", path.display());
+        let mut state = with_sides("a.rs", &git(&src.join("b.rs")));
+        compare(&mut state, ActiveSide::Left, UniversalPath::new("ws"));
+        assert_eq!(sides(&mut state), ["ws".to_owned(), git(&src)]);
+    }
+
+    #[test]
+    fn a_labelled_other_side_is_emptied_and_an_empty_or_folder_one_is_kept() {
+        let mut state = with_sides(r"C:\ws\a.rs", r"C:\Temp\p4v\b.rs#3");
+        state.file_2.set_label(Some("b.rs#3 (depot)".to_owned()));
+        compare(&mut state, ActiveSide::Left, UniversalPath::new(r"C:\ws"));
+        assert_eq!(sides(&mut state), [r"C:\ws", ""]);
+        assert!(state.resolve_folder_pair(false));
+
+        let mut state = with_sides("", r"C:\ws\b.rs");
+        compare(&mut state, ActiveSide::Right, UniversalPath::new(r"C:\ws"));
+        assert_eq!(sides(&mut state), ["", r"C:\ws"]);
+
+        let mut state = with_sides("//depot/main/a.rs", "//depot/dev");
+        state.known_folders.insert("//depot/dev".to_owned());
+        state.file_2.set_label(Some("dev".to_owned()));
+        compare(
+            &mut state,
+            ActiveSide::Left,
+            UniversalPath::new("//depot/main"),
+        );
+        assert_eq!(sides(&mut state), ["//depot/main", "//depot/dev"]);
+        assert_eq!(state.file_2.label(), Some("dev"));
+        assert!(state.resolve_folder_pair(false));
     }
 }

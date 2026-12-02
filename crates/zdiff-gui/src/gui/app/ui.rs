@@ -312,6 +312,7 @@ impl ZApp {
             };
             let mut block_toggle_request = None;
             let mut open_pair_request = None;
+            let mut compare_folder_request = None;
             let mut reveal_line_request = None;
             let mut toggle_all_request = false;
             let mut behavior = TreeBehavior {
@@ -383,6 +384,7 @@ impl ZApp {
                     revert_request: &mut None,
                     block_toggle_request: &mut block_toggle_request,
                     open_pair_request: &mut open_pair_request,
+                    compare_folder_request: &mut compare_folder_request,
                     open_merge_request: &mut None,
                     header_source_refusal: header_source_check.refusal(),
                     header_source_request: &mut false,
@@ -524,6 +526,15 @@ impl ZApp {
             if let Some([left, right]) = behavior.ctx_file_diff.open_pair_request.take() {
                 app_ctx.file_1.restore_path(left, None);
                 app_ctx.file_2.restore_path(right, None);
+            }
+            if let Some((side, folder)) = behavior.ctx_file_diff.compare_folder_request.take() {
+                folder_mode::compare_folder(
+                    &mut app_ctx.file_1,
+                    &mut app_ctx.file_2,
+                    &mut app_ctx.known_folders,
+                    side,
+                    folder,
+                );
             }
             if *behavior.ctx_file_diff.header_source_request {
                 run_switch_header_source(&mut app_ctx.file_1, &mut app_ctx.file_2);
