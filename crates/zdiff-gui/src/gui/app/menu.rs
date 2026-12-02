@@ -5,8 +5,9 @@ use eframe::egui::{self, containers::menu::MenuConfig};
 use zcommon_ui::common::{section_heading, show_custom_popup, show_settings_window};
 use zcommon_ui::frame_stats;
 use zcommon_ui::h_scroll::WheelModifier;
-use zcommon_ui::keymap::{Action, menu_item};
+use zcommon_ui::keymap::{Action, action_menu_item, menu_item};
 use zcommon_ui::shared_keymap::load_shared;
+use zcommon_ui::style_window::StyleWindow;
 use zdiff::myers::{DiffPhases, MyersDiffAlgorithm};
 
 use crate::{
@@ -18,12 +19,17 @@ use crate::{
     language_icon::{emoji_renders, language_icon, show_language_icon},
     p4::{P4Profiles, ui_p4_profiles, update_p4_profiles},
     phase_trace_window::ui_phase_trace,
-    folder::{folder_keymap::FolderAction, fs_tree::FolderRole, open_file},
+    folder::{
+        folder_keymap::FolderAction, fs_tree::FolderRole, open_file, tools_window::ToolsWindow,
+    },
     ui_egui::{export, file_role::FileRole, syntax},
     viewer::{FfmpegSetting, SharedKinds, ui_extension_map, ui_ffmpeg_setting},
 };
 
 const SYNTAX_LIST_ROWS: f32 = 16.0;
+const SHORTCUTS_WINDOW: &str = "Keyboard Shortcuts";
+const VIEWERS_WINDOW: &str = "File Viewers";
+const P4CONFIG_WINDOW: &str = "P4Config";
 
 pub(super) struct MenuCtx<'a> {
     pub file_1: &'a mut FileProcessor,
@@ -95,15 +101,11 @@ impl ZApp {
                 .ui(ui, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     ui.menu_button("File", |ui| {
-                        if menu_item(ui, "Open Left", keymap, FileAction::OpenFileSource)
-                            .clicked()
-                        {
+                        if action_menu_item(ui, keymap, FileAction::OpenFileSource).clicked() {
                             let ctx = ui.ctx().clone();
                             Self::open_file_picker(file_1.get_tx(), pick_dir, ctx);
                         }
-                        if menu_item(ui, "Open Right", keymap, FileAction::OpenFileTarget)
-                            .clicked()
-                        {
+                        if action_menu_item(ui, keymap, FileAction::OpenFileTarget).clicked() {
                             let ctx = ui.ctx().clone();
                             Self::open_file_picker(file_2.get_tx(), pick_dir, ctx);
                         }
@@ -127,57 +129,36 @@ impl ZApp {
                                 self.open_merge_form.open = true;
                             }
                         });
-                        if menu_item(ui, "Swap Sides", keymap, FileAction::SwapSides).clicked() {
+                        if action_menu_item(ui, keymap, FileAction::SwapSides).clicked() {
                             *sides_swapped = !*sides_swapped;
                         }
                         ui.add_enabled_ui(!folders, |ui| {
-                            if menu_item(
-                                ui,
-                                "Diff Shelved File Against Base",
-                                keymap,
-                                FileAction::DiffShelfBase,
-                            )
-                            .clicked()
-                            {
+                            if action_menu_item(ui, keymap, FileAction::DiffShelfBase).clicked() {
                                 run_diff_against_shelf_base(file_1, file_2);
                             }
-                            if menu_item(
-                                ui,
-                                "Switch Header/Source",
-                                keymap,
-                                FileAction::SwitchHeaderSource,
-                            )
-                            .clicked()
+                            if action_menu_item(ui, keymap, FileAction::SwitchHeaderSource)
+                                .clicked()
                             {
                                 run_switch_header_source(file_1, file_2);
                             }
                         });
                         if folders {
                             let keymap = self.folder.keymap();
-                            if menu_item(ui, "Refresh", keymap, FolderAction::Refresh).clicked() {
+                            if action_menu_item(ui, keymap, FolderAction::Refresh).clicked() {
                                 self.refresh_folders(file_1, file_2);
                             }
-                        } else if menu_item(ui, "Refresh", keymap, FileAction::RefreshDiff)
-                            .clicked()
-                        {
+                        } else if action_menu_item(ui, keymap, FileAction::RefreshDiff).clicked() {
                             diff_processor.reset_ctx();
                             Self::refresh_file_contents(file_1, file_2);
                         }
                         ui.add_enabled_ui(!folders, |ui| {
-                            if menu_item(
-                                ui,
-                                "Recompute Diff (Keep Loaded Files)",
-                                keymap,
-                                FileAction::RefreshDiffRowsOnly,
-                            )
-                            .clicked()
+                            if action_menu_item(ui, keymap, FileAction::RefreshDiffRowsOnly)
+                                .clicked()
                             {
                                 diff_processor.reset_ctx();
                             }
                         });
-                        if menu_item(ui, "Clear File Paths", keymap, FileAction::ClearFilePaths)
-                            .clicked()
-                        {
+                        if action_menu_item(ui, keymap, FileAction::ClearFilePaths).clicked() {
                             Self::clear_file_paths(file_1, file_2, diff_processor);
                         }
                         if folders {
@@ -193,7 +174,7 @@ impl ZApp {
                             }
                             ui.add_enabled_ui(!duplicates, |ui| {
                                 let keymap = self.folder.keymap();
-                                if menu_item(ui, "Find", keymap, FolderAction::Find).clicked() {
+                                if action_menu_item(ui, keymap, FolderAction::Find).clicked() {
                                     self.folder.open_find();
                                 }
                             });
@@ -208,25 +189,18 @@ impl ZApp {
                                     }
                                 }
                             });
-                            if menu_item(ui, "Find", keymap, FileAction::Find).clicked() {
+                            if action_menu_item(ui, keymap, FileAction::Find).clicked() {
                                 *find_open = true;
                             }
                         }
                         ui.add_enabled_ui(!folders, |ui| {
-                            if menu_item(ui, "Go to Line / Offset", keymap, FileAction::Goto)
-                                .clicked()
-                            {
+                            if action_menu_item(ui, keymap, FileAction::Goto).clicked() {
                                 *goto_open = true;
                             }
                         });
                         ui.add_enabled_ui(!folders && diff_processor.has_expanded_blocks(), |ui| {
-                            if menu_item(
-                                ui,
-                                "Collapse All Expanded",
-                                keymap,
-                                FileAction::CollapseAllExpanded,
-                            )
-                            .clicked()
+                            if action_menu_item(ui, keymap, FileAction::CollapseAllExpanded)
+                                .clicked()
                             {
                                 diff_processor.collapse_all_blocks();
                             }
@@ -314,7 +288,7 @@ impl ZApp {
                             ui.radio_value(h_scroll_modifier, WheelModifier::Shift, "Shift+Wheel");
                             ui.radio_value(h_scroll_modifier, WheelModifier::Ctrl, "Ctrl+Wheel");
                         });
-                        ui.checkbox(h_scroll_linked, "Link Horizontal Scrolling")
+                        ui.checkbox(h_scroll_linked, FileAction::LinkHScroll.label())
                             .on_hover_text(keymap.with_shortcut(
                                 FileAction::LinkHScroll,
                                 "Scroll the left and right sides sideways together",
@@ -348,33 +322,30 @@ impl ZApp {
                                 "A start without paths on the command line reopens the sides open \
                              at exit; a local path that is gone or a temp copy stays empty",
                             );
-                        if menu_item(ui, "P4Config", keymap, FileAction::OpenUniversalPath)
+                        if menu_item(ui, P4CONFIG_WINDOW, keymap, FileAction::OpenUniversalPath)
                             .clicked()
                         {
                             self.open_universal_path_window = true;
                         }
-                        if menu_item(
-                            ui,
-                            "Keyboard Shortcuts",
-                            keymap,
-                            FileAction::OpenKeybindings,
-                        )
-                        .clicked()
+                        if menu_item(ui, SHORTCUTS_WINDOW, keymap, FileAction::OpenKeybindings)
+                            .clicked()
                         {
                             self.open_shortcuts_window = true;
                         }
-                        if menu_item(ui, "File Viewers", keymap, FileAction::OpenFileViewers)
+                        if menu_item(ui, VIEWERS_WINDOW, keymap, FileAction::OpenFileViewers)
                             .clicked()
                         {
                             self.open_viewers_window = true;
                         }
-                        if menu_item(ui, "Style", keymap, FileAction::OpenStyle).clicked() {
+                        if menu_item(ui, StyleWindow::TITLE, keymap, FileAction::OpenStyle)
+                            .clicked()
+                        {
                             self.style_window.open(ui.ctx());
                         }
                         if folders
                             && menu_item(
                                 ui,
-                                "External Diff Tools",
+                                ToolsWindow::TITLE,
                                 self.folder.keymap(),
                                 FolderAction::OpenDiffTools,
                             )
@@ -551,7 +522,7 @@ impl ZApp {
             show_settings_window(
                 ui.ctx(),
                 &mut self.open_shortcuts_window,
-                "Keyboard Shortcuts",
+                SHORTCUTS_WINDOW,
                 [600.0, 680.0],
                 |ui| {
                     let file_before = keybindings.keymap.clone();
@@ -589,7 +560,7 @@ impl ZApp {
             show_settings_window(
                 ui.ctx(),
                 &mut self.open_viewers_window,
-                "File Viewers",
+                VIEWERS_WINDOW,
                 [480.0, 520.0],
                 |ui| {
                     ui_ffmpeg_setting(ui, ffmpeg);
@@ -631,7 +602,7 @@ impl ZApp {
             show_settings_window(
                 ui.ctx(),
                 &mut self.open_universal_path_window,
-                "P4Config",
+                P4CONFIG_WINDOW,
                 [460.0, 460.0],
                 |ui| {
                     let before = p4_profiles.clone();

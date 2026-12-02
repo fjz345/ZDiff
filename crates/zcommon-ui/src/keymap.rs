@@ -203,6 +203,14 @@ pub fn menu_item<A: Action>(
     response
 }
 
+pub fn action_menu_item<A: Action>(
+    ui: &mut egui::Ui,
+    keymap: &Keymap<A>,
+    action: A,
+) -> egui::Response {
+    menu_item(ui, action.label(), keymap, action)
+}
+
 impl<A: Action> serde::Serialize for Keymap<A> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_map(

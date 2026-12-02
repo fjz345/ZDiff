@@ -184,7 +184,7 @@ impl Action for FileAction {
             Self::OpenFileSource => "Open Left",
             Self::OpenFileTarget => "Open Right",
             Self::RefreshDiff => "Refresh",
-            Self::RefreshDiffRowsOnly => "Recompute Diff (Keep Loaded Files)",
+            Self::RefreshDiffRowsOnly => "Recompute Diff",
             Self::OpenKeybindings => "Open Keyboard Shortcuts",
             Self::OpenUniversalPath => "Open P4Config Settings",
             Self::Find => "Find",

@@ -137,7 +137,7 @@ impl FileDiffPane {
                         ui,
                         &mut held,
                         egui::RichText::new("All").strong(),
-                        &hint(FileAction::ToggleAllOptions, "Toggle All Options"),
+                        &action_hint(FileAction::ToggleAllOptions),
                     ) {
                         *ctx.toggle_all_request = true;
                     }
@@ -146,14 +146,14 @@ impl FileDiffPane {
                         ui,
                         &mut ctx.diff_options.ignore.whitespace,
                         defaults.ignore.whitespace,
-                        &hint(FileAction::IgnoreWhitespace, "Ignore Whitespace"),
+                        &action_hint(FileAction::IgnoreWhitespace),
                     );
                     toggle_button_with_default(
                         ui,
                         &mut ctx.diff_options.ignore.comments,
                         defaults.ignore.comments,
                         egui::RichText::new("//").monospace().strong(),
-                        &hint(FileAction::IgnoreComments, "Ignore Comments"),
+                        &action_hint(FileAction::IgnoreComments),
                     );
                     marker_toggle_button(
                         ui,
@@ -192,7 +192,7 @@ impl FileDiffPane {
                         &mut ctx.diff_options.highlight_rows,
                         defaults.highlight_rows,
                         egui::RichText::new("▤").monospace().size(18.0),
-                        &hint(FileAction::HighlightRows, "Highlight Rows"),
+                        &action_hint(FileAction::HighlightRows),
                     );
                     options_menu_button(ui, "Diff marks", |ui| {
                         diff_marks_checkboxes(ui, ctx.diff_options)
@@ -202,19 +202,19 @@ impl FileDiffPane {
                         &mut ctx.diff_options.ghost_rows,
                         defaults.ghost_rows,
                         egui::RichText::new("👻").strong(),
-                        &hint(FileAction::GhostRows, "Ghost Rows"),
+                        &action_hint(FileAction::GhostRows),
                     );
                     toggle_button_with_default(
                         ui,
                         ctx.word_wrap,
                         false,
                         egui::RichText::new("↩").strong(),
-                        &hint(FileAction::WordWrap, "Word Wrap"),
+                        &action_hint(FileAction::WordWrap),
                     );
 
                     let mut active = ctx.diff_options.diff_only_with_extra_rows.is_some();
                     let diff_only_label = egui::RichText::new("±").strong();
-                    let diff_only_hint = hint(FileAction::DiffOnly, "Diff Only");
+                    let diff_only_hint = action_hint(FileAction::DiffOnly);
                     let applies = diff_only_applies(has_file);
                     if !applies {
                         let button = egui::Button::new(diff_only_label)
@@ -1503,7 +1503,10 @@ impl FileDiffPane {
                                 &mut welcome_ui,
                                 "Welcome to ZDiff",
                                 "Drag and drop files or folders here, or use the buttons below to start comparing.",
-                                &["Open Left", "Open Right"],
+                                &[
+                                    FileAction::OpenFileSource.label(),
+                                    FileAction::OpenFileTarget.label(),
+                                ],
                             );
                             *ctx.open_file_request = match clicked {
                                 Some(0) => Some(ActiveSide::Left),

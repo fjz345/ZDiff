@@ -76,25 +76,21 @@ pub struct ToolsWindow {
 }
 
 impl ToolsWindow {
+    pub const TITLE: &str = "External Diff Tools";
+
     pub fn show(&mut self, ctx: &egui::Context, config: &mut DiffToolConfig) {
         let was_open = self.open;
         let mut open = self.open;
-        show_settings_window(
-            ctx,
-            &mut open,
-            "External Diff Tools",
-            [600.0, 640.0],
-            |ui| {
-                ui.checkbox(
-                    &mut config.mark_undiffable,
-                    "Mark file rows the chosen tool can't diff",
-                );
-                section_heading(ui, "Tools");
-                self.tools_ui(ui, config);
-                section_heading(ui, "Rules");
-                Self::rules_ui(ui, config);
-            },
-        );
+        show_settings_window(ctx, &mut open, Self::TITLE, [600.0, 640.0], |ui| {
+            ui.checkbox(
+                &mut config.mark_undiffable,
+                "Mark file rows the chosen tool can't diff",
+            );
+            section_heading(ui, "Tools");
+            self.tools_ui(ui, config);
+            section_heading(ui, "Rules");
+            Self::rules_ui(ui, config);
+        });
         self.open = open;
         if was_open && !open {
             for tool in &config.tools {

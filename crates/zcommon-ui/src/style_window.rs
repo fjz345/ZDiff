@@ -156,6 +156,8 @@ pub struct StyleWindow {
 }
 
 impl StyleWindow {
+    pub const TITLE: &str = "Style";
+
     pub fn with_row_looks(self) -> Self {
         Self {
             row_looks: true,
@@ -210,7 +212,7 @@ impl StyleWindow {
         }
         if self.open {
             let mut changed = false;
-            show_settings_window(ctx, &mut self.open, "Style", [440.0, 640.0], |ui| {
+            show_settings_window(ctx, &mut self.open, Self::TITLE, [440.0, 640.0], |ui| {
                 changed = style_ui::<R>(ui, &mut self.style, app_group, self.syntax);
                 changed |= diff_gradient_ui(ui, &mut self.style.diff_gradient);
                 if self.row_looks {
