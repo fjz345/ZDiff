@@ -460,6 +460,14 @@ impl RevertHistory {
         }
     }
 
+    pub fn next_path(&self, step: HistoryStep) -> Option<&Path> {
+        let next = match step {
+            HistoryStep::Undo => self.undo.last(),
+            HistoryStep::Redo => self.redo.last(),
+        };
+        next.map(|record| record.path.as_path())
+    }
+
     /// Writes the latest undo (or redo) through `write(path, contents, expected)`, where
     /// `expected` is what the file must still hold. The record moves to the other stack only
     /// when the write succeeds, so a refused step stays and can be retried. `None` when there

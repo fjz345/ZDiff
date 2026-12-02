@@ -1,5 +1,6 @@
 use super::{
     ZApp,
+    confirm::{FileChange, FileChangePrompt, request_merge_save},
     counterpart::run_switch_header_source,
     launch::{toggle_all_options, toggle_option},
     quickdiff::{
@@ -36,8 +37,11 @@ impl ZApp {
         folders: bool,
     ) -> bool {
         let map_claims_back = tree_map::take_mouse_back_claim(ctx);
+        if let Some(prompt) = &mut self.file_change {
+            prompt.take_keys(ctx);
+        }
         // The editor takes the captured key press only later in this frame, when it is drawn.
-        let capturing = self.capturing_shortcut();
+        let blocked = self.shortcuts_blocked();
         let app_state_ctx = self
             .state
             .as_mut()
@@ -57,7 +61,7 @@ impl ZApp {
         let mut open_style = false;
         {
             ctx.input(|r| {
-                if capturing {
+                if blocked {
                     return;
                 }
                 tab_pressed = r.key_pressed(egui::Key::Tab);
@@ -318,7 +322,14 @@ impl ZApp {
         // After the input closure: this writes to disk.
         if save_merge {
             match &mut self.merge {
-                Some(merge) => merge.request_save(),
+                Some(merge) => {
+                    let shown = [
+                        app_state_ctx.file_1.get_full_path(),
+                        app_state_ctx.file_2.get_full_path(),
+                    ];
+                    let confirm = app_state_ctx.confirm_file_changes;
+                    request_merge_save(merge, &mut self.file_change, confirm, shown);
+                }
                 None => log::info!("Save Merge: no merge is open"),
             }
         }
@@ -332,7 +343,16 @@ impl ZApp {
             }
         }
         if let Some(step) = history_step {
-            Self::step_history(app_state_ctx, step);
+            if !app_state_ctx.confirm_file_changes {
+                Self::step_history(app_state_ctx, step);
+            } else if let Some(path) = Self::step_unless_revert(app_state_ctx, step) {
+                let shown = [
+                    app_state_ctx.file_1.get_full_path(),
+                    app_state_ctx.file_2.get_full_path(),
+                ];
+                let change = FileChange::RevertStep(step, path);
+                self.file_change = Some(FileChangePrompt::new(change, shown));
+            }
         }
         // After the input closure too: p4 can take a while.
         if diff_local_file {

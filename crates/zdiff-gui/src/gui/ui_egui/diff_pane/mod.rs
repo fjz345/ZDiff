@@ -26,7 +26,7 @@ use highlight::*;
 use layout::*;
 pub use likeness::TextMetric;
 use likeness::likeness_ui;
-pub(crate) use line_menu::line_text;
+pub(crate) use line_menu::{line_text, revert_texts};
 use line_menu::*;
 use patch::*;
 use path_bar::*;

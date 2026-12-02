@@ -24,10 +24,14 @@ use crate::{
         view::FolderView,
     },
     keybindings::FileAction,
-    ui_egui::text_mode::TextMode,
+    ui_egui::{
+        merge_pane::{MergeView, merge_request},
+        text_mode::TextMode,
+    },
     viewer::{ViewerKind, Viewers, hex_strings::HexMode},
 };
 use zcommon_ui::keymap::Shortcut;
+use zdiff::myers::MyersDiffAlgorithm;
 
 const FRAME_AT_60_HZ: Duration = Duration::from_micros(16_667);
 const SCREEN: egui::Vec2 = egui::vec2(1600.0, 1000.0);
@@ -2114,4 +2118,288 @@ fn collapse_all_expanded_runs_from_a_bound_key_the_file_menu_and_a_band_menu() {
     click_at(&ctx, &mut app, *second_band, egui::PointerButton::Secondary, 1);
     click_text(&ctx, &mut app, "Collapse All Expanded");
     assert!(!has_expanded_blocks(&mut app), "the band menu");
+}
+
+const REVERT_LEFT: &str = "alpha\nbravo\nkeep\ndelta\n";
+const REVERT_RIGHT: &str = "alpha\ncharlie\nkeep\necho\n";
+const FIRST_HUNK_REVERTED: &str = "alpha\nbravo\nkeep\necho\n";
+
+fn writable_revert_pair() -> (TempDir, [PathBuf; 2]) {
+    let outside_the_os_temp_dir = std::env::current_exe().unwrap();
+    let dir = tempfile::tempdir_in(outside_the_os_temp_dir.parent().unwrap()).unwrap();
+    let paths = write_pair(
+        dir.path(),
+        "txt",
+        REVERT_LEFT.as_bytes(),
+        REVERT_RIGHT.as_bytes(),
+    );
+    (dir, paths)
+}
+
+fn revert_right_hunk_at(ctx: &egui::Context, app: &mut ZApp, line: &str) {
+    right_click_text(ctx, app, line);
+    click_text(ctx, app, "Revert Right Hunk");
+}
+
+fn shows_file_change_prompt(ctx: &egui::Context, app: &mut ZApp) -> bool {
+    frame_texts(ctx, app, Vec::new())
+        .iter()
+        .any(|text| text == "Action modifies file")
+}
+
+fn click_topmost(ctx: &egui::Context, app: &mut ZApp, text: &str) {
+    let pos = painted_at(ctx, app, text);
+    click_at(ctx, app, pos, egui::PointerButton::Primary, 1);
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn frames_until_the_first_hunk_reloaded(ctx: &egui::Context, app: &mut ZApp) {
+    frames_until(ctx, app, "reloaded the reverted file", |_, texts| {
+        texts.iter().any(|t| t == "echo") && !texts.iter().any(|t| t == "charlie")
+    });
+}
+
+#[test]
+fn a_hunk_revert_asks_first_and_only_yes_or_enter_writes_the_file() {
+    let (_dir, paths) = writable_revert_pair();
+    let (ctx, mut app) = loaded_app(&paths, |_| {});
+
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+    let texts = frame_texts(&ctx, &mut app, Vec::new());
+    assert!(texts.iter().any(|t| t == "Action modifies file"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Revert Right Hunk: b.txt"), "{texts:?}");
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+
+    click_topmost(&ctx, &mut app, "No");
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Escape, egui::Modifiers::NONE));
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+    click_topmost(&ctx, &mut app, "Yes");
+    assert_eq!(read(&paths[1]), FIRST_HUNK_REVERTED);
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+
+    frames_until_the_first_hunk_reloaded(&ctx, &mut app);
+    revert_right_hunk_at(&ctx, &mut app, "echo");
+    assert!(shows_file_change_prompt(&ctx, &mut app));
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(read(&paths[1]), REVERT_LEFT);
+}
+
+#[test]
+fn the_file_change_prompt_blocks_clicks_and_bound_keys_until_answered() {
+    let (_dir, paths) = writable_revert_pair();
+    let (ctx, mut app) = loaded_app(&paths, |_| {});
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+
+    let outside = egui::pos2(8.0, SCREEN.y - 8.0);
+    click_at(&ctx, &mut app, outside, egui::PointerButton::Primary, 1);
+    assert!(shows_file_change_prompt(&ctx, &mut app), "a click outside closed it");
+
+    right_click_text(&ctx, &mut app, "echo");
+    let texts = frame_texts(&ctx, &mut app, Vec::new());
+    assert!(!texts.iter().any(|t| t == "Revert Right Hunk"), "a click reached the diff");
+
+    let ctrl_shift = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        shift: true,
+        ..egui::Modifiers::NONE
+    };
+    frame_texts(&ctx, &mut app, key_press(egui::Key::S, ctrl_shift));
+    assert!(!app.state.as_mut().unwrap().ctx_mut().sides_swapped);
+    assert!(shows_file_change_prompt(&ctx, &mut app));
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+}
+
+#[test]
+fn dont_ask_again_turns_the_prompt_off_only_together_with_yes() {
+    let confirming = |app: &mut ZApp| app.state.as_mut().unwrap().ctx_mut().confirm_file_changes;
+    let (_dir, paths) = writable_revert_pair();
+    let (ctx, mut app) = loaded_app(&paths, |_| {});
+
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+    click_topmost(&ctx, &mut app, "Don't ask again");
+    click_topmost(&ctx, &mut app, "No");
+    assert!(confirming(&mut app));
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+    click_topmost(&ctx, &mut app, "Don't ask again");
+    click_topmost(&ctx, &mut app, "Yes");
+    assert!(!confirming(&mut app));
+    assert_eq!(read(&paths[1]), FIRST_HUNK_REVERTED);
+
+    frames_until_the_first_hunk_reloaded(&ctx, &mut app);
+    revert_right_hunk_at(&ctx, &mut app, "echo");
+    assert_eq!(read(&paths[1]), REVERT_LEFT);
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+}
+
+#[test]
+fn a_file_change_prompt_is_dropped_when_the_diff_shows_other_files() {
+    let (_dir, paths) = writable_revert_pair();
+    let (ctx, mut app) = loaded_app(&paths, |_| {});
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+    assert!(shows_file_change_prompt(&ctx, &mut app));
+
+    let other_dir = tempdir().unwrap();
+    let other = write_pair(other_dir.path(), "txt", b"x\n", b"y\n");
+    set_sides(&mut app, [&other[0], &other[1]]);
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+
+    set_sides(&mut app, [&paths[0], &paths[1]]);
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+}
+
+fn prompts_for(ctx: &egui::Context, app: &mut ZApp, summary: &str) -> bool {
+    let texts = frame_texts(ctx, app, Vec::new());
+    texts.iter().any(|t| t == "Action modifies file") && texts.iter().any(|t| t == summary)
+}
+
+fn confirm_file_changes(app: &mut ZApp, on: bool) {
+    app.state.as_mut().unwrap().ctx_mut().confirm_file_changes = on;
+}
+
+fn first_hunk_reverted_app() -> (TempDir, [PathBuf; 2], egui::Context, ZApp) {
+    let (dir, paths) = writable_revert_pair();
+    let (ctx, mut app) = loaded_app(&paths, |_| {});
+    revert_right_hunk_at(&ctx, &mut app, "charlie");
+    click_topmost(&ctx, &mut app, "Yes");
+    assert_eq!(read(&paths[1]), FIRST_HUNK_REVERTED);
+    frames_until_the_first_hunk_reloaded(&ctx, &mut app);
+    (dir, paths, ctx, app)
+}
+
+#[test]
+fn undoing_or_redoing_a_revert_by_key_or_mouse_button_asks_first() {
+    let (_dir, paths, ctx, mut app) = first_hunk_reverted_app();
+
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Z, CTRL));
+    assert!(prompts_for(&ctx, &mut app, "Undo Revert: b.txt"));
+    assert_eq!(read(&paths[1]), FIRST_HUNK_REVERTED);
+    click_topmost(&ctx, &mut app, "No");
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+    assert_eq!(read(&paths[1]), FIRST_HUNK_REVERTED);
+
+    frame_texts(&ctx, &mut app, mouse_button_click(egui::PointerButton::Extra1));
+    assert!(prompts_for(&ctx, &mut app, "Undo Revert: b.txt"));
+    click_topmost(&ctx, &mut app, "Yes");
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Y, CTRL));
+    assert!(prompts_for(&ctx, &mut app, "Redo Revert: b.txt"));
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Escape, egui::Modifiers::NONE));
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+
+    frame_texts(&ctx, &mut app, mouse_button_click(egui::PointerButton::Extra2));
+    assert!(prompts_for(&ctx, &mut app, "Redo Revert: b.txt"));
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(read(&paths[1]), FIRST_HUNK_REVERTED);
+
+    confirm_file_changes(&mut app, false);
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Z, CTRL));
+    assert_eq!(read(&paths[1]), REVERT_RIGHT);
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+}
+
+#[test]
+fn a_navigation_step_stays_silent_and_the_revert_behind_it_asks() {
+    let (dir, paths, ctx, mut app) = first_hunk_reverted_app();
+    let folder = dir.path().to_string_lossy().into_owned();
+    app.state.as_mut().unwrap().ctx_mut().browser_folders[0] = Some(folder);
+    frame_texts(&ctx, &mut app, Vec::new());
+
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Z, CTRL));
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+    let browsers = app.state.as_mut().unwrap().ctx_mut().browser_folders.clone();
+    assert_eq!(browsers, [None, None]);
+
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Z, CTRL));
+    assert!(prompts_for(&ctx, &mut app, "Undo Revert: b.txt"));
+    assert_eq!(read(&paths[1]), FIRST_HUNK_REVERTED);
+}
+
+const MERGE_BASE: &str = "1\n2\n3\n";
+const MERGE_THEIRS: &str = "1\nT\n3\n";
+
+fn merge_app(yours: &str) -> (TempDir, PathBuf, egui::Context, ZApp) {
+    let dir = tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    for (name, text) in [
+        ("base.txt", MERGE_BASE),
+        ("theirs.txt", MERGE_THEIRS),
+        ("yours.txt", yours),
+    ] {
+        std::fs::write(path(name), text).unwrap();
+    }
+    let fields = ["base.txt", "theirs.txt", "yours.txt", "out.txt"]
+        .map(|name| path(name).to_string_lossy().into_owned());
+    let mut app = ZApp::new();
+    app.merge = Some(MergeView::new(
+        merge_request(&fields).unwrap(),
+        MyersDiffAlgorithm::Linear,
+    ));
+    let ctx = egui::Context::default();
+    frames_until(&ctx, &mut app, "showed the merge", |_, texts| {
+        texts.iter().any(|t| t.starts_with("Unresolved "))
+    });
+    let out = path("out.txt");
+    (dir, out, ctx, app)
+}
+
+#[test]
+fn a_merge_save_from_the_toolbar_or_ctrl_s_asks_first() {
+    let (_dir, out, ctx, mut app) = merge_app(MERGE_BASE);
+
+    click_text(&ctx, &mut app, "Save");
+    assert!(prompts_for(&ctx, &mut app, "Save Merge: out.txt"));
+    assert!(!out.exists());
+    click_topmost(&ctx, &mut app, "No");
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+    assert!(!out.exists());
+
+    frame_texts(&ctx, &mut app, key_press(egui::Key::S, CTRL));
+    assert!(prompts_for(&ctx, &mut app, "Save Merge: out.txt"));
+    assert!(!out.exists());
+    frame_texts(&ctx, &mut app, key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    assert_eq!(read(&out), MERGE_THEIRS);
+
+    std::fs::remove_file(&out).unwrap();
+    click_text(&ctx, &mut app, "Save");
+    click_topmost(&ctx, &mut app, "Yes");
+    assert_eq!(read(&out), MERGE_THEIRS);
+
+    std::fs::remove_file(&out).unwrap();
+    confirm_file_changes(&mut app, false);
+    frame_texts(&ctx, &mut app, key_press(egui::Key::S, CTRL));
+    assert_eq!(read(&out), MERGE_THEIRS);
+    assert!(!shows_file_change_prompt(&ctx, &mut app));
+}
+
+#[test]
+fn a_merge_save_with_conflicts_asks_about_the_markers_after_yes() {
+    let (_dir, out, ctx, mut app) = merge_app("1\nY\n3\n");
+
+    frame_texts(&ctx, &mut app, key_press(egui::Key::S, CTRL));
+    assert!(prompts_for(&ctx, &mut app, "Save Merge: out.txt"));
+    click_topmost(&ctx, &mut app, "Yes");
+    frames_until(&ctx, &mut app, "asked about the markers", |_, texts| {
+        texts.iter().any(|t| t == "Save with unresolved conflicts?")
+    });
+    assert!(!out.exists());
+
+    click_topmost(&ctx, &mut app, "Save with markers");
+    assert!(read(&out).contains("<<<<<<<"));
 }

@@ -59,8 +59,8 @@ impl ZApp {
     ) {
         let sides = [state.file_1.get_full_path(), state.file_2.get_full_path()];
         self.folder.set_roots(sides.each_ref().map(root_of_side));
-        let capturing = self.capturing_shortcut();
-        self.folder.poll(ctx, map_claims_back, capturing);
+        let blocked = self.shortcuts_blocked();
+        self.folder.poll(ctx, map_claims_back, blocked);
         if self.folder.refresh_requested() {
             self.refresh_folders(&mut state.file_1, &mut state.file_2);
         }
@@ -69,6 +69,10 @@ impl ZApp {
 
     pub(super) fn capturing_shortcut(&self) -> bool {
         self.keymap_editor.is_capturing() || self.folder_keymap_editor.is_capturing()
+    }
+
+    pub(super) fn shortcuts_blocked(&self) -> bool {
+        self.capturing_shortcut() || self.file_change.is_some()
     }
 
     pub(super) fn refresh_folders(

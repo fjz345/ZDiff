@@ -958,6 +958,7 @@ pub struct MergeView {
     scroll_to_row: Option<usize>,
     saved: Option<SavedOutput>,
     save_error: Option<String>,
+    save_clicked: bool,
     confirm_save: bool,
     close_prompt: Option<Closing>,
 }
@@ -996,6 +997,7 @@ impl MergeView {
             scroll_to_row: None,
             saved: None,
             save_error: None,
+            save_clicked: false,
             confirm_save: false,
             close_prompt: None,
         }
@@ -1029,6 +1031,14 @@ impl MergeView {
             Some(doc) => exit_code(self.saved.as_ref(), doc.output_text()),
             None => 1,
         }
+    }
+
+    pub fn take_save_click(&mut self) -> bool {
+        std::mem::take(&mut self.save_clicked)
+    }
+
+    pub fn loaded_output(&self) -> Option<&Path> {
+        self.doc.as_ref().and(self.output.as_path())
     }
 
     pub fn request_save(&mut self) {
@@ -1337,9 +1347,7 @@ impl MergeView {
                 }
             });
         });
-        if save {
-            self.request_save();
-        }
+        self.save_clicked |= save;
         if self.confirm_save {
             self.confirm_save_ui(ui.ctx());
         }
