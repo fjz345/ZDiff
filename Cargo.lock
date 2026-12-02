@@ -5188,6 +5188,7 @@ dependencies = [
 name = "zdiff-gui"
 version = "3.0.0"
 dependencies = [
+ "clipboard-win",
  "color-backtrace",
  "eframe",
  "egui_extras",

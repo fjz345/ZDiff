@@ -12,6 +12,7 @@ mod app;
 mod browser;
 mod clamped_cursor;
 mod cli;
+mod clipboard;
 mod diff_ctx;
 mod diff_phases;
 mod file;
