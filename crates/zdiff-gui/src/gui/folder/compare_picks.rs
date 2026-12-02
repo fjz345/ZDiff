@@ -213,15 +213,16 @@ impl ComparePicks {
         }
     }
 
-    // A role spreads to the other side of its row when that side has no role of its own.
+    // A role spreads to the row's other side when it holds the same file and no role of its own.
     fn shown_role(&self, side: usize, row_files: [Option<&str>; 2]) -> Option<(PickRole, usize)> {
         if self.is_empty() {
             return None;
         }
-        row_files[side]?;
+        let file = row_files[side]?;
         [side, 1 - side]
             .into_iter()
-            .find_map(|side| Some((self.role_of(side, row_files[side]?)?, side)))
+            .filter(|&shown| row_files[shown] == Some(file))
+            .find_map(|shown| Some((self.role_of(shown, file)?, shown)))
     }
 
     pub fn cell_role(&self, side: usize, row_files: [Option<&str>; 2]) -> Option<PickRole> {
@@ -326,10 +327,13 @@ pub fn pick_menu(picks: &ComparePicks, side: usize, row_files: [Option<&str>; 2]
         PickOpen::Merge(_) => "Open Merge",
     });
     let target_row = picks.target().is_some_and(|target| is_in(target, row_files));
-    let outline_in_row = picks.outlines().any(|pick| is_in(pick, row_files));
+    let opens_this_rows_diff =
+        picks.base().is_none() && picks.source().is_some_and(|source| is_in(source, row_files));
     PickMenu {
         open,
-        diff_left_with_right: target_row && !outline_in_row && row_files.iter().all(Option::is_some),
+        diff_left_with_right: target_row
+            && !opens_this_rows_diff
+            && row_files.iter().all(Option::is_some),
         unpick: picks
             .shown_role(side, row_files)
             .filter(|(role, _)| *role != PickRole::Target)
@@ -541,10 +545,11 @@ mod tests {
             assert_eq!(picks.cell_role(side, both("b")), Some(PickRole::Target));
         }
         assert_eq!(picks.cell_role(R, left_only("a")), None);
-        assert_eq!(
-            picks.cell_role(L, [Some("renamed"), Some("a")]),
-            Some(PickRole::Source)
-        );
+        let paired = [Some("renamed"), Some("a")];
+        assert_eq!(picks.cell_role(R, paired), Some(PickRole::Source));
+        assert_eq!(picks.cell_role(L, paired), None);
+        assert!(!picks.is_outlined(L, paired));
+        assert!(picks.row_is_picked(paired));
     }
 
     #[test]
@@ -739,6 +744,10 @@ mod tests {
         assert!(!menu.diff_left_with_right, "that is the Open Diff");
         assert_eq!(menu.unpick, None);
         assert_eq!(pick_menu(&same_row, L, both("a")).unpick, Some(left("a")));
+        let same_row_merge = with_base(same_row, left_only("x"));
+        let menu = pick_menu(&same_row_merge, R, both("a"));
+        assert_eq!(menu.open, Some("Open Merge"));
+        assert!(menu.diff_left_with_right);
 
         let merge = with_base(chain(&[(L, left_only("b")), (L, left_only("c"))]), left_only("a"));
         let menu = pick_menu(&merge, L, left_only("a"));
