@@ -13,6 +13,7 @@ pub enum FolderRole {
     GuideLine,
     TableBackground,
     PickOutline,
+    PickBase,
     Tag(FileKind),
     BlueprintTag,
 }
@@ -31,6 +32,7 @@ impl Role for FolderRole {
             FolderRole::GuideLine,
             FolderRole::TableBackground,
             FolderRole::PickOutline,
+            FolderRole::PickBase,
             FolderRole::Tag(FileKind::Text),
             FolderRole::Tag(FileKind::Image),
             FolderRole::Tag(FileKind::Video),
@@ -60,6 +62,7 @@ impl Role for FolderRole {
             FolderRole::GuideLine => "folder_guide_line",
             FolderRole::TableBackground => "folder_table_background",
             FolderRole::PickOutline => "folder_pick_outline",
+            FolderRole::PickBase => "folder_pick_base",
             FolderRole::Tag(kind) => match kind {
                 FileKind::Text => "folder_tag_text",
                 FileKind::Image => "folder_tag_image",
@@ -91,6 +94,7 @@ impl Role for FolderRole {
             FolderRole::GuideLine => "Guide lines",
             FolderRole::TableBackground => "Table background",
             FolderRole::PickOutline => "Picked for diff outline",
+            FolderRole::PickBase => "Picked as merge base",
             FolderRole::Tag(kind) => match kind {
                 FileKind::Text => "Tag txt",
                 FileKind::Image => "Tag img",
@@ -121,6 +125,7 @@ impl Role for FolderRole {
             FolderRole::GuideLine => Rgba8([95, 95, 95, 255]),
             FolderRole::TableBackground => Rgba8([20, 20, 20, 255]),
             FolderRole::PickOutline => Rgba8([225, 110, 240, 255]),
+            FolderRole::PickBase => Rgba8([240, 170, 60, 255]),
             FolderRole::Tag(kind) => match kind {
                 FileKind::Text => Rgba8([170, 190, 215, 255]),
                 FileKind::Image => Rgba8([215, 130, 220, 255]),
@@ -151,6 +156,7 @@ impl Role for FolderRole {
             FolderRole::GuideLine => Rgba8([185, 185, 185, 255]),
             FolderRole::TableBackground => Rgba8([248, 248, 248, 255]),
             FolderRole::PickOutline => Rgba8([160, 30, 190, 255]),
+            FolderRole::PickBase => Rgba8([185, 105, 0, 255]),
             FolderRole::Tag(kind) => match kind {
                 FileKind::Text => Rgba8([70, 95, 130, 255]),
                 FileKind::Image => Rgba8([150, 50, 160, 255]),

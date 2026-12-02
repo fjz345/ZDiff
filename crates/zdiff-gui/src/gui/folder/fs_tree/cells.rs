@@ -874,12 +874,12 @@ pub(super) fn render_side_cell(
     let files = row_files(views, entry);
     let modifiers = ui.input(|i| i.modifiers);
     let picking = picks.is_some() && modifiers.command;
-    if picks.is_some_and(|picks| picks.is_outlined(side, files)) {
+    if let Some(role) = picks.and_then(|picks| picks.outline_role(side, files)) {
         // Names and Details dates run flush to the clip, so the outline goes in the gap outside it.
         let outside = egui::vec2(PICK_OUTLINE_GAP, 0.0);
         let mut painter = ui.painter().clone();
         painter.set_clip_rect(clip.expand2(outside));
-        paint_pick_outline(&painter, cell_rect.expand2(outside));
+        paint_pick_outline(&painter, cell_rect.expand2(outside), role);
     }
     if picking {
         // A quick second Ctrl+Click is a double-click, which would select a word of the name.
@@ -1102,7 +1102,15 @@ pub(crate) fn row_context_menu(
 
 const PICK_OUTLINE_GAP: f32 = 3.0;
 
-pub(crate) fn paint_pick_outline(painter: &egui::Painter, cell: egui::Rect) {
+fn pick_color_role(role: PickRole) -> FolderRole {
+    match role {
+        PickRole::Base => FolderRole::PickBase,
+        PickRole::Source => FolderRole::PickOutline,
+        PickRole::Target => unreachable!("a Target is marked with the selection color"),
+    }
+}
+
+pub(crate) fn paint_pick_outline(painter: &egui::Painter, cell: egui::Rect, role: PickRole) {
     use egui::emath::GuiRounding as _;
     let rect = cell
         .shrink(1.0)
@@ -1114,13 +1122,13 @@ pub(crate) fn paint_pick_outline(painter: &egui::Painter, cell: egui::Rect) {
         rect.left_bottom(),
         rect.left_top(),
     ];
-    let stroke = egui::Stroke::new(1.0, role_color(painter.ctx(), FolderRole::PickOutline));
+    let stroke = egui::Stroke::new(1.0, role_color(painter.ctx(), pick_color_role(role)));
     painter.extend(egui::Shape::dashed_line(&corners, stroke, 4.0, 3.0));
 }
 
 fn paint_role_pill(ui: &egui::Ui, name: egui::Rect, role: PickRole) {
     let fill = match role {
-        PickRole::Base | PickRole::Source => role_color(ui.ctx(), FolderRole::PickOutline),
+        PickRole::Base | PickRole::Source => role_color(ui.ctx(), pick_color_role(role)),
         // The selected row is filled with selection.bg_fill, which would hide the pill.
         PickRole::Target => ui.visuals().selection.stroke.color,
     };

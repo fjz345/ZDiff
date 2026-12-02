@@ -732,11 +732,11 @@ impl TreeMap {
         let files_of = |node: usize| tree.nodes[node].row.map(|row| row_files(views, &rows[row]));
         if !compare_picks.is_empty() {
             for cell in cells.iter().filter(|cell| cell.kind == CellKind::File) {
-                let outlined = files_of(cell.node).is_some_and(|files| {
-                    (0..2).any(|side| compare_picks.is_outlined(side, files))
+                let outlined = files_of(cell.node).and_then(|files| {
+                    (0..2).find_map(|side| compare_picks.outline_role(side, files))
                 });
-                if outlined {
-                    paint_pick_outline(&painter, cell.rect);
+                if let Some(role) = outlined {
+                    paint_pick_outline(&painter, cell.rect, role);
                 }
             }
         }

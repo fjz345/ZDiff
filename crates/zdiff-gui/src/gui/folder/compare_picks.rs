@@ -248,11 +248,9 @@ impl ComparePicks {
         self.shown_role(side, row_files).map(|(role, _)| role)
     }
 
-    pub fn is_outlined(&self, side: usize, row_files: [Option<&str>; 2]) -> bool {
-        matches!(
-            self.cell_role(side, row_files),
-            Some(PickRole::Base | PickRole::Source)
-        )
+    pub fn outline_role(&self, side: usize, row_files: [Option<&str>; 2]) -> Option<PickRole> {
+        self.cell_role(side, row_files)
+            .filter(|role| *role != PickRole::Target)
     }
 
     pub fn row_is_picked(&self, row_files: [Option<&str>; 2]) -> bool {
@@ -486,9 +484,9 @@ mod tests {
 
         assert!(picks.click(PickClick::Ctrl, L, left_only("Yellow")));
         assert_eq!(picks.cell_role(L, left_only("Pink")), Some(PickRole::Source));
-        assert!(picks.is_outlined(L, left_only("Pink")));
+        assert_eq!(picks.outline_role(L, left_only("Pink")), Some(PickRole::Source));
         assert_eq!(picks.cell_role(L, left_only("Yellow")), Some(PickRole::Target));
-        assert!(!picks.is_outlined(L, left_only("Yellow")));
+        assert_eq!(picks.outline_role(L, left_only("Yellow")), None);
         assert_eq!(
             picks.open(),
             Some(PickOpen::Diff([left("Pink"), left("Yellow")]))
@@ -560,14 +558,14 @@ mod tests {
         let picks = chain(&[(R, both("a")), (L, both("b"))]);
         for side in [L, R] {
             assert_eq!(picks.cell_role(side, both("a")), Some(PickRole::Source));
-            assert!(picks.is_outlined(side, both("a")));
+            assert_eq!(picks.outline_role(side, both("a")), Some(PickRole::Source));
             assert_eq!(picks.cell_role(side, both("b")), Some(PickRole::Target));
         }
         assert_eq!(picks.cell_role(R, left_only("a")), None);
         let paired = [Some("renamed"), Some("a")];
         assert_eq!(picks.cell_role(R, paired), Some(PickRole::Source));
         assert_eq!(picks.cell_role(L, paired), None);
-        assert!(!picks.is_outlined(L, paired));
+        assert_eq!(picks.outline_role(L, paired), None);
         assert!(picks.row_is_picked(paired));
     }
 
@@ -598,7 +596,7 @@ mod tests {
     fn a_ctrl_alt_click_picks_the_base_of_a_merge_and_on_the_base_again_unpicks_it() {
         let mut picks = with_base(chain(&[(L, left_only("a")), (L, left_only("b"))]), left_only("x"));
         assert_eq!(picks.cell_role(L, left_only("x")), Some(PickRole::Base));
-        assert!(picks.is_outlined(L, left_only("x")));
+        assert_eq!(picks.outline_role(L, left_only("x")), Some(PickRole::Base));
         assert_eq!(picks.cell_role(L, left_only("a")), Some(PickRole::Source));
         assert_eq!(picks.cell_role(L, left_only("b")), Some(PickRole::Target));
         let merge = Some(PickOpen::Merge([left("x"), left("a"), left("b")]));
